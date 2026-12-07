@@ -5,7 +5,7 @@ import ErrorBox from '../components/ErrorBox'
 import { formatDate } from '../hooks'
 
 export function kindLabel(kind: ChangeRequest['kind']): string {
-  return { publish_form: 'publish', deprecate_form: 'deprecate', restore_form: 'restore' }[kind as string] ?? kind
+  return kind
 }
 
 export function RequestTable({ rows, empty }: { rows: ChangeRequest[] | undefined; empty: string }) {
@@ -13,7 +13,7 @@ export function RequestTable({ rows, empty }: { rows: ChangeRequest[] | undefine
     <div className="card flush">
       <table className="table">
         <thead>
-          <tr><th>Change</th><th>Atom or form</th><th>Submitted</th><th>Status</th></tr>
+          <tr><th>Change</th><th>Atom</th><th>Submitted</th><th>Status</th></tr>
         </thead>
         <tbody>
           {rows?.map((cr) => (
@@ -29,9 +29,7 @@ export function RequestTable({ rows, empty }: { rows: ChangeRequest[] | undefine
                 {cr.comment && <div className="muted small clamp">{cr.comment}</div>}
               </td>
               <td>
-                {cr.form_id ? (
-                  <span><Link to={`/forms/${cr.form_id}`}>{cr.form_name}</Link> <span className="pill gray">form</span></span>
-                ) : cr.atom_id ? (
+                {cr.atom_id ? (
                   <Link to={`/atoms/${cr.atom_id}`}>{cr.atom_name}</Link>
                 ) : (
                   <span>{cr.atom_name} <span className="pill blue">new</span></span>

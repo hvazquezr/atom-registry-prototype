@@ -105,11 +105,7 @@ export interface ChangeRequest {
   atom_id: string | null
   atom_name: string | null
   atom_status: string | null
-  form_id?: string | null
-  form_name?: string | null
-  form_key?: string | null
-  form_preview?: FormRequestPreview | null
-  kind: 'create' | 'update' | 'deprecate' | 'restore' | 'publish_form' | 'deprecate_form' | 'restore_form'
+  kind: 'create' | 'update' | 'deprecate' | 'restore'
   proposed_values: Values
   proposed_relations: { add?: RelationAdd[]; remove?: string[] }
   base_revision: number | null
@@ -223,130 +219,71 @@ export function atomName(values: Values | null | undefined, fallback = 'Untitled
   return typeof n === 'string' && n ? n : fallback
 }
 
-// --- Forms --------------------------------------------------------------------------------
+// --- Cases --------------------------------------------------------------------------------
 
 export type InputType = 'text' | 'number' | 'date' | 'options' | 'boolean'
 
-export interface FormInput {
+/** The kind of value an atom takes in a case, worked out from the atom's own fields. */
+export interface AtomInputSpec {
   type: InputType
   answer_type: string
   config: FieldConfig
 }
 
-export interface FormCondition {
-  when: string
+export interface AtomInput {
   atom_id: string
-  atom_name: string | null
-  condition: string | null
-  note: string
-}
-
-export interface ResolvedItem {
-  key: string
-  atom_id: string
-  atom_revision: number | null
-  atom_name: string | null
-  atom_status: string | null
-  label: string
-  help_text: string
-  required: boolean
-  requirement: 'required' | 'optional' | 'required_if' | 'calculated'
-  input: FormInput
-  atom_values: Values
-  conditions: FormCondition[]
-  parent: string | null
-  depends_on: string[]
-  calculation?: { formula: string; inputs: { ref: string; key: string; atom_id: string; atom_name: string | null }[] }
-}
-
-export interface FormDefinition {
-  form: { id: string; key: string; name: string; description: string }
-  version?: number | 'draft'
-  published_at?: string
-  notes?: string
-  sections: { title: string; description: string; items: ResolvedItem[] }[]
-}
-
-export interface DraftItem {
-  id?: string
-  atom_id: string
-  key: string | null
-  label: string
-  help_text: string
-  required: boolean
-}
-
-export interface DraftSection {
-  id?: string
-  title: string
-  description: string
-  items: DraftItem[]
-}
-
-export interface FormIssue {
-  severity: 'error' | 'warning'
-  code: string
-  message: string
-  item: string | null
-  add_atom_id?: string
-  add_atom_name?: string
-}
-
-export interface FormVersionSummary {
-  version: number
-  notes: string
-  item_count: number
-  published_at: string
-  published_by_name: string | null
-  approved_by_name: string | null
-  change_request_id: string | null
-}
-
-export interface FormDiff {
-  added: { key: string; label: string }[]
-  removed: { key: string; label: string }[]
-  changed: { key: string; label: string; changes: string[] }[]
-  sections_changed: boolean
-  details_changed: boolean
-}
-
-export interface FormSummary {
-  id: string
   key: string
   name: string
+  status: string
   description: string
-  status: 'active' | 'deprecated'
-  draft_revision: number
-  latest_version: number | null
+  type: string
+  input: AtomInputSpec
+  calculated: boolean
+  formula: string | null
+}
+
+export interface CaseAtom {
+  atom: { id: string; key: string; name: string; status: string; revision: number; values: Values }
+  key: string
+  value: unknown
+  type: string
+  input: AtomInputSpec
+  calculated: boolean
+  revision: number
+  atom_revision: number
+  created_at: string
   updated_at: string
-  item_count?: number
+  updated_by_name: string | null
 }
 
-export interface FormDetail extends FormSummary {
-  draft: { sections: DraftSection[] }
-  resolved_draft: FormDefinition
-  issues: FormIssue[]
-  can_publish: boolean
-  versions: FormVersionSummary[]
-  atoms_updated: { key: string; atom_id: string; atom_name: string | null; pinned_revision: number; current_revision: number }[]
-  draft_changes: FormDiff
-  pending_request: ChangeRequest | null
+export interface Case {
+  case_id: string
+  values: Values
+  atoms: CaseAtom[]
+  errors: { atom_id: string; key: string; message: string }[]
+  created_at: string
+  created_by_name: string | null
+  updated_at: string
+  updated_by_name: string | null
+  deleted?: boolean
 }
 
-export interface FormRequestPreview {
-  version: number
-  definition: FormDefinition
-  issues: FormIssue[]
-  diff: FormDiff
+export interface CaseSummary {
+  case_id: string
+  atom_count: number
+  created_at: string
+  updated_at: string
 }
 
-export interface AnswerCheck {
-  valid: boolean
-  version: number | 'draft'
-  answers: Values
-  fields: { key: string; visible: boolean; required: boolean; calculated?: boolean; value?: unknown }[]
-  errors: FieldError[]
-  ignored: string[]
+export interface CaseChange {
+  atom_id: string
+  key: string | null
+  atom_name: string | null
+  revision: number
+  value: unknown
+  cleared: boolean
+  changed_by_name: string | null
+  changed_at: string
 }
 
 export interface InputSettings {
@@ -369,38 +306,6 @@ export function refName(name: unknown): string {
   return s
 }
 
-// --- Records ------------------------------------------------------------------------------
-
-export interface RecordItem {
-  id: string
-  form: { id: string; key: string; name: string; status: 'active' | 'deprecated' }
-  form_version: number
-  latest_form_version: number | null
-  title: string
-  answers: Values
-  missing: string[]
-  complete: boolean
-  status: 'active' | 'archived'
-  revision: number
-  created_at: string
-  updated_at: string
-  created_by_name: string | null
-  updated_by_name: string | null
-  fields?: AnswerCheck['fields']
-  dropped?: string[]
-}
-
-export interface RecordRevision {
-  revision: number
-  form_version: number
-  answers: Values
-  complete: boolean
-  status: 'active' | 'archived'
-  summary: string
-  changed_by_name: string | null
-  changed_at: string
-}
-
 export const ROLE_LABELS: Record<string, string> = {
-  viewer: 'Viewer', atom_editor: 'Atom editor', reviewer: 'Reviewer', record_manager: 'Record manager', admin: 'Admin',
+  viewer: 'Viewer', atom_editor: 'Atom editor', reviewer: 'Reviewer', case_manager: 'Case manager', admin: 'Admin',
 }

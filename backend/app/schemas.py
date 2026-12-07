@@ -157,52 +157,10 @@ class UserUpdate(BaseModel):
     is_active: bool | None = None
 
 
-# --- Forms ------------------------------------------------------------------------------
+# --- Cases ------------------------------------------------------------------------------
 
 
-class FormItemIn(BaseModel):
-    atom_id: uuid.UUID
-    key: str | None = Field(None, description="Answer key, unique in the form. Defaults to one made from the atom's name.")
-    label: str = Field("", description="Overrides the atom's name on this form.")
-    help_text: str = Field("", description="Overrides the atom's description on this form.")
-    required: bool = Field(False, description="Always required on this form. Can't be combined with Required if.")
-
-
-class FormSectionIn(BaseModel):
-    title: str = ""
-    description: str = ""
-    items: list[FormItemIn] = Field(default_factory=list)
-
-
-class FormCreate(BaseModel):
-    key: str = Field(..., examples=["new_customer"])
-    name: str
-    description: str = ""
-    sections: list[FormSectionIn] | None = None
-
-
-class FormDraft(BaseModel):
-    name: str | None = None
-    description: str | None = None
-    sections: list[FormSectionIn] | None = Field(None, description="Replaces every section and item of the draft.")
-    base_revision: int | None = Field(None, description="Draft revision you edited. Also accepted as the If-Match header.")
-
-
-class FormPublish(BaseModel):
-    notes: str = Field("", description="What changed, shown in the version history.")
-    comment: str = ""
-
-
-class FormStatusChange(BaseModel):
-    comment: str = ""
-
-
-class FormAnswers(BaseModel):
-    version: int | Literal["latest", "draft"] = Field("latest", description="Published version number, latest, or draft.")
-    answers: dict[str, Any] = Field(default_factory=dict, description="Answers keyed by item key.")
-
-
-class FormInputSettings(BaseModel):
+class InputSettings(BaseModel):
     type_field: str | None = None
     type_map: dict[str, str] | None = None
     default_type: str | None = None
@@ -215,20 +173,14 @@ class FormInputSettings(BaseModel):
     formula_field: str | None = None
 
 
-class RecordCreate(BaseModel):
-    form: str = Field(..., description="The form's key or id. The record is saved against its latest published version.")
-    answers: dict[str, Any] = Field(default_factory=dict, description="Answers keyed by question key. Required ones can be left out for now.")
+class CaseValues(BaseModel):
+    values: dict[str, Any] = Field(
+        ...,
+        description="Values keyed by atom id or by the atom's name in lowercase with underscores (as after @ in "
+                    "formulas, e.g. first_name). Only the atoms you send change; null clears a value.",
+        examples=[{"first_name": "Ada", "last_name": "Lovelace"}],
+    )
 
 
-class RecordAnswers(BaseModel):
-    answers: dict[str, Any] = Field(default_factory=dict, description="Answers keyed by question key. Required ones can be left out for now.")
-
-
-class RecordPatch(BaseModel):
-    answers: dict[str, Any] = Field(default_factory=dict, description="Only the answers that change; null clears one.")
-    form_version: Literal["latest"] | None = Field(None, description="Set to latest to move the record to the form's latest version.")
-    base_revision: int | None = Field(None, description="Revision you edited (or send If-Match).")
-
-
-class RecordStatusChange(BaseModel):
-    base_revision: int | None = None
+class CaseValue(BaseModel):
+    value: Any = Field(..., description="The atom's value in this case; null clears it.")

@@ -89,8 +89,8 @@ def reviewer(client):
 
 
 @pytest.fixture
-def records(client):
-    return Api(client, "records")
+def cases(client):
+    return Api(client, "cases")
 
 
 @pytest.fixture
@@ -117,3 +117,25 @@ def publish(admin):
     r = admin.post("/internal/schema/publish", json={"notes": "test"})
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def approve(reviewer, cr, expect=200):
+    r = reviewer.post(f"/internal/change-requests/{cr['id']}/approve", json={})
+    assert r.status_code == expect, r.text
+    return r
+
+
+def link(editor, reviewer, src, rtype, tgt, note="because", attributes=None):
+    cr = editor.patch(f"/api/v1/atoms/{src['id']}", json={"relations": {"add": [
+        {"type": rtype, "target_atom_id": tgt["id"], "note": note, "attributes": attributes or {}}]}})
+    assert cr.status_code == 202, cr.text
+    approve(reviewer, cr.json())
+
+
+@pytest.fixture
+def typed(admin):
+    """Fields that say what kind of value an atom takes."""
+    add_field(admin, key="data_type", label="Data type", type="options",
+              config={"choices": [{"value": v} for v in ("string", "integer", "decimal", "date", "boolean")]})
+    add_field(admin, key="max_length", label="Max length", type="number", config={"integer_only": True, "min": 1})
+    publish(admin)

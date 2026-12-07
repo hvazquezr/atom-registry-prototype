@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, atomName, type Atom, type ChangeRequest, type FormSummary, type Page, type Relation, type RelationType, type Revision, type Values } from '../api'
+import { api, atomName, type Atom, type ChangeRequest, type CaseSummary, type Page, type Relation, type RelationType, type Revision, type Values } from '../api'
 import { useAuth } from '../auth'
 import AtomPicker from '../components/AtomPicker'
 import FieldInput from '../components/FieldInput'
@@ -63,7 +63,7 @@ function AddRelation({ atom, types, onDone }: { atom: Atom; types: RelationType[
       ))}
       {type?.key === 'required_if' && (
         <div className="muted small">
-          The condition is checked against the other atom's answer on a form, for example <code>value == true</code> or{' '}
+          The condition is checked against the other atom's value, for example <code>value == true</code> or{' '}
           <code>value &gt; 18</code>. In “{atomName(atom.values)} required if X”, X is the other atom.
         </div>
       )}
@@ -93,9 +93,9 @@ export default function AtomDetail() {
 
   const atom = useQuery({ queryKey: ['atom', id], queryFn: () => api<Atom>(`/api/v1/atoms/${id}`) })
   const usedIn = useQuery({
-    queryKey: ['forms', 'atom', id],
-    queryFn: () => api<Page<FormSummary>>(`/api/v1/forms?atom_id=${id}&status=all`),
-    enabled: can('forms:read'),
+    queryKey: ['cases', 'atom', id],
+    queryFn: () => api<Page<CaseSummary>>(`/api/v1/cases?atom_id=${id}&page_size=10`),
+    enabled: can('cases:read'),
   })
   const relations = useQuery({ queryKey: ['relations', id], queryFn: () => api<Relation[]>(`/api/v1/atoms/${id}/relations`) })
   const history = useQuery({ queryKey: ['revisions', id], queryFn: () => api<Revision[]>(`/api/v1/atoms/${id}/revisions`), enabled: tab === 'history' })
@@ -191,11 +191,12 @@ export default function AtomDetail() {
             ))}
             {(usedIn.data?.items.length ?? 0) > 0 && (
               <div className="value-row">
-                <dt>Used in forms</dt>
+                <dt>Used in cases</dt>
                 <dd>
-                  {usedIn.data!.items.map((f, i) => (
-                    <span key={f.id}>{i > 0 && ', '}<Link to={`/forms/${f.id}`}>{f.name}</Link></span>
+                  {usedIn.data!.items.map((c, i) => (
+                    <span key={c.case_id}>{i > 0 && ', '}<Link to={`/cases/${encodeURIComponent(c.case_id)}`}>{c.case_id}</Link></span>
                   ))}
+                  {usedIn.data!.total > usedIn.data!.items.length && <span className="muted"> and {usedIn.data!.total - usedIn.data!.items.length} more</span>}
                 </dd>
               </div>
             )}

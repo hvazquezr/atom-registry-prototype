@@ -4,6 +4,7 @@ import { api, type Field, type FieldError } from '../api'
 import { useAuth } from '../auth'
 import ErrorBox from '../components/ErrorBox'
 import FieldEditor from '../components/FieldEditor'
+import InputSettingsCard from '../components/InputSettingsCard'
 import { formatDate } from '../hooks'
 
 interface Draft {
@@ -157,6 +158,8 @@ export default function SchemaAdmin() {
         </table>
       </div>
       <div className="muted small">{active.length} active fields.</div>
+
+      {admin && <InputSettingsCard />}
 
       <h3>Published versions</h3>
       <div className="card flush">

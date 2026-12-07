@@ -1,8 +1,9 @@
 # Atom Registry (prototype)
 
-A registry of **atoms**: data elements that can be grouped into forms. Admins define which fields an
-atom has (the *meta atom*), people manage atoms through a reviewed workflow, and other systems use a
-token-protected API to search, read, create and update them.
+A registry of **atoms**: data elements whose values are saved under a **case id**. The atoms that share a
+case id make up that case's form. Admins define which fields an atom has (the *meta atom*), people
+manage atoms through a reviewed workflow, and other systems use a token-protected API to search, read,
+create and update atoms and to save and read the values in a case.
 
 - **Meta atom.** Fields of type text, number, date, list or options (single or multiple choice).
   Each can be mandatory or optional, with range, length and regex rules. Calculated fields are single
@@ -10,31 +11,19 @@ token-protected API to search, read, create and update them.
   draft and become live when the schema is published as a new version.
 - **Relations.** Typed links between atoms: *Depends on*, *Includes* and *Required if* out of the box,
   each with a note. Admins can add types with their own direction, cardinality and loop rules.
-- **Forms.** Atoms grouped into ordered sections. Editors change a form's draft freely; publishing a
-  version is a change request. Relations shape the form: *Depends on* pulls in the atoms an atom needs,
-  *Includes* groups atoms under their parent, and *Required if* hides an atom until another answer
-  meets the link's condition (e.g. `value == true`). Published versions are frozen, pinning each atom's
-  revision.
-- **Required or optional.** The form decides, not the atom: each question on a form is marked
-  *Required* or *Optional* (the default) with a switch on its row in the builder. Questions with a
-  *Required if* link are required only when their condition holds, and calculated ones are never asked;
-  both are shown as locked labels. The resolved form gives each question a `requirement`: `required`,
-  `optional`, `required_if` or `calculated`.
-- **Calculated atoms.** An atom with a **Formula** gets its answer on a form from other atoms' answers.
+- **Cases.** Atom values are saved with a case id. There's no form to define first: the atoms that share
+  a case id make up that case's form. On the *Cases* page, type a case id, add atoms and fill in their
+  values; or send them to `POST /api/v1/cases/{case_id}/atoms`. `GET /api/v1/cases/{case_id}/atoms`
+  returns every atom in the case with its value. Each value is checked against the kind of value its
+  atom takes (text, integer, number, date, yes/no or a choice, with rules), which comes from the atom's
+  own fields. Values save directly without review, and every change is kept in the case's history.
+- **Calculated atoms.** An atom with a **Formula** gets its value in a case from other atoms' values.
   Refer to other atoms with `@` and their name in lowercase with underscores, e.g. `@weight / (@height * @height)`;
   typing `@` in the formula box suggests atoms. When the atom is approved, each `@name` becomes a
   *Calculated from* link (kept in step with the formula, never edited by hand), so renaming an input
-  atom later doesn't break the formula. On a form the atom is read-only and fills in once every input is
-  answered; publishing is blocked until every input atom is on the form, and loops are refused.
-- **Records.** Saved answers to a published form. Forms are the record types, so there's nothing new
-  to define: pick a form on the *Records* page, click *New record*, fill it in and save. Each save is
-  checked like the form preview (types, rules, *Required if*, calculated answers worked out on save).
-  A bad answer blocks the save; missing required answers don't, and the record shows as *incomplete*
-  until they're filled. Records save directly without review, every save is kept in the record's
-  history, and records can be archived and restored. A record stays on the form version it was saved
-  with until someone moves it to the latest one, which checks it again.
-- **Reviews.** Every create, edit, relation change or deprecation of an atom, and every publish or
-  deprecation of a form, is a change request. Anyone with the reviewer role can approve it, except the
+  atom later doesn't break the formula. In a case the atom is read-only and fills in once every input
+  has a value in the same case; loops are refused.
+- **Reviews.** Every create, edit, relation change or deprecation of an atom is a change request. Anyone with the reviewer role can approve it, except the
   person who submitted it. Admins can approve their own requests too.
 - **History.** Every approved change writes a full revision (values and relations).
 
@@ -46,7 +35,7 @@ With Docker:
 docker compose up --build
 ```
 
-Then open http://localhost:5173 and sign in as `admin`, `editor`, `reviewer` or `records` (password `changeme`,
+Then open http://localhost:5173 and sign in as `admin`, `editor`, `reviewer` or `cases` (password `changeme`,
 set with `ATOM_SEED_PASSWORD`). Demo fields and atoms are loaded unless `SEED_DEMO=` is empty. The API
 docs are at http://localhost:8000/docs.
 
@@ -88,10 +77,8 @@ Other systems ─/api/v1─┘
 | `atom_relation` | Edges: type, source, target, note, attributes |
 | `change_request` | Proposed values and relation changes, base revision, review outcome |
 | `atom_revision` | Snapshot of values and relations after each approved change |
-| `form`, `form_section`, `form_item` | A form's draft: sections, the atoms in them, and per-form label, help text and "always required" |
-| `form_version` | A published form, fully resolved: items, input rules, conditions, pinned atom revisions and values |
-| `record`, `record_revision` | Saved answers to a form version (JSONB, GIN-indexed), what's still missing, status; a snapshot after every save |
-| `app_setting` | Admin settings, such as which atom fields decide a form input's type and rules |
+| `case_value`, `case_value_revision` | One value per (case id, atom), JSONB, with whether it's calculated; a row for every change to an entered value |
+| `app_setting` | Admin settings, such as which atom fields decide the type and rules of an atom's values |
 | `app_user`, `api_token` | Users with roles; hashed tokens with scopes |
 
 **Validation** runs on submission and again on approval: unknown or read-only keys, required, type,
@@ -111,24 +98,12 @@ atoms in the background.
 and no loops for types that refuse them. `GET /api/v1/atoms/{id}/graph?depth=3` walks the links with
 a recursive query.
 
-**Forms** are checked every time the draft is saved, and the checks are shown in the builder:
-
-| Check | Effect |
-| --- | --- |
-| An atom *Depends on* an atom that isn't on the form | Blocks publishing (one click adds it) |
-| An atom is *Required if* an atom that isn't on the form | Blocks publishing (one click adds it) |
-| A deprecated atom, an empty form, a conditional atom also marked "always required", or atoms that are only *Required if* each other (never shown) | Blocks publishing |
-| An atom *Includes* an atom that isn't on the form, a trigger placed after the atom it controls, an empty section | Warning |
-
-Each atom becomes an input whose type and rules come from the atom's own values. By default the
-`data_type` field picks the type (`string`→text, `integer`, `decimal`→number, `date`, `boolean`→yes/no)
-and `max_length` limits text. Schema admins change this mapping under *Forms → How atoms become
-questions*. A *Required if* link carries an optional CEL `condition` over `value`, the other atom's
-answer; without one it means "when the other atom is answered". When that holds, the atom is shown and
-required; otherwise it's hidden and its answer is ignored.
-
-When an atom changes after a form is published, the published version keeps the old revision and the
-form page offers to publish a new version with the update.
+**Cases.** Atoms are named by id or by their `@` name (`first_name`). The kind of value an atom takes
+comes from its own values: by default the `data_type` field picks the type (`string`→text, `integer`,
+`decimal`→number, `date`, `boolean`→yes/no) and `max_length` limits text. Schema admins change this
+mapping under *Fields → What kind of value each atom takes* (or `PUT /api/v1/input-settings`). Calculated
+values are worked out again on every read, so formulas that use `today()` stay current. Deprecated
+atoms keep their values but take no new ones.
 
 ## Auth
 
@@ -138,10 +113,10 @@ or with `POST /internal/tokens`. A token can have fewer scopes than its user, ne
 
 | Role | Scopes |
 | --- | --- |
-| viewer | `atoms:read`, `forms:read`, `records:read` |
-| atom_editor (Atom editor) | `atoms:read`, `atoms:write` (submit change requests), `forms:read`, `forms:write` (build forms, submit them) |
-| reviewer | `atoms:read`, `atoms:approve` (atoms and forms), `forms:read` |
-| record_manager (Record manager) | `atoms:read`, `forms:read`, `records:read`, `records:write` (create, edit, archive and restore records) |
+| viewer | `atoms:read`, `cases:read` |
+| atom_editor (Atom editor) | `atoms:read`, `atoms:write` (submit change requests) |
+| reviewer | `atoms:read`, `atoms:approve` |
+| case_manager (Case manager) | `atoms:read`, `cases:read`, `cases:write` (save and clear values in cases) |
 | admin | all, including `schema:admin` and `users:admin` |
 
 An external identity provider (OIDC/JWT) can be added later in `app/auth.py` without changing routes.
@@ -165,89 +140,62 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "If-Match: 3" -H "Content-Type: application/json" \
   localhost:8000/api/v1/atoms/<uuid> -d '{"values": {"max_length": 320}}'
 
-# forms: the resolved form, ready to render (a version number, latest, or draft)
-curl -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/forms/person_details/versions/latest
-
-# check answers: returns visible/required questions, cleaned answers and errors (nothing is stored)
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  localhost:8000/api/v1/forms/person_details/validate -d '{
-    "answers": {"first_name": "Ada", "last_name": "Lovelace", "has_middle_name": true}
-  }'
-# → {"valid": false, "errors": [{"field": "middle_name", "code": "required", ...}], ...}
-
-# build and publish a form (publishing opens a change request for a reviewer)
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  localhost:8000/api/v1/forms -d '{"key": "signup", "name": "Signup",
-    "sections": [{"title": "You", "items": [{"atom_id": "<uuid>", "required": true}]}]}'
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  localhost:8000/api/v1/forms/signup/publish -d '{"notes": "First version"}'
 ```
 
 ```bash
-# records: each form's records live under /api/v1/data/<form key>.
-# A new record is saved against the form's latest version; missing required answers are allowed.
+# cases: save atom values under a case id (starts the case if it's new); null clears a value
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  localhost:8000/api/v1/data/person_details -d '{"answers": {"first_name": "Grace"}}'
-# → 201 {"id": "...", "form_version": 1, "complete": false, "missing": ["last_name"], ...}
+  localhost:8000/api/v1/cases/CASE-0004/atoms -d '{"values": {"first_name": "Grace", "last_name": "Hopper"}}'
 
-# search a form's records by text and answers
-curl -H "Authorization: Bearer $TOKEN" \
-  "localhost:8000/api/v1/data/person_details?q=hopper&filter[annual_income][gte]=50000&complete=true"
+# every atom in a case, with its value
+curl -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/cases/CASE-0004/atoms
+# → {"case_id": "CASE-0004", "values": {"first_name": "Grace", "last_name": "Hopper", "full_name": "Grace Hopper"}, "atoms": [...]}
 
-# change some answers (null clears one), or move to the latest form version with "form_version": "latest"
-curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "If-Match: 1" -H "Content-Type: application/json" \
-  localhost:8000/api/v1/data/person_details/<uuid> -d '{"answers": {"last_name": "Hopper"}}'
-
-# history; archive and restore
-curl -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/data/person_details/<uuid>/revisions
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  localhost:8000/api/v1/data/person_details/<uuid>/archive -d '{}'
-
-# the same routes also exist without the form, for searching across forms: /api/v1/records?q=...
+# list cases (optionally only those with a value for one atom)
+curl -H "Authorization: Bearer $TOKEN" "localhost:8000/api/v1/cases?q=CASE&atom_id=<uuid>"
 ```
 
 Filter operators: `eq` (default), `ne`, `in` (comma-separated), `gt`, `gte`, `lt`, `lte`,
 `contains`, `exists`. The full reference is at `/docs`.
 
-## Records API
-
-Each form's records live under its key. The same routes also exist as `/api/v1/records/...`
-without the form in the path, and `GET /api/v1/records` searches across all forms.
+## Cases API
 
 | Method and path | Does | Scope |
 | --- | --- | --- |
-| `GET /api/v1/data/{form_key}` | Search: `q`, `filter[<question>][<op>]`, `complete`, `status` (active, archived, all), `sort`, `page`, `page_size` | `records:read` |
-| `POST /api/v1/data/{form_key}` | Save a new record: `{"answers": {...}}` | `records:write` |
-| `GET /api/v1/data/{form_key}/{id}` | One record, with `fields` (which questions are visible and required) | `records:read` |
-| `PATCH /api/v1/data/{form_key}/{id}` | Change answers (null clears one); `"form_version": "latest"` moves it to the latest form version | `records:write` |
-| `POST /api/v1/data/{form_key}/{id}/archive`, `/restore` | Archive or restore | `records:write` |
-| `GET /api/v1/data/{form_key}/{id}/revisions` | Every saved revision, newest first | `records:read` |
+| `GET /api/v1/cases` | List cases, most recently changed first: `q` (part of the case id), `atom_id`, `page`, `page_size` | `cases:read` |
+| `GET /api/v1/cases/{case_id}/atoms` | Every atom in the case, with its value | `cases:read` |
+| `POST /api/v1/cases/{case_id}/atoms` | Save values: `{"values": {"<atom id or key>": value}}`; null clears one | `cases:write` |
+| `GET /api/v1/cases/{case_id}/atoms/{atom}` | One atom's value in the case | `cases:read` |
+| `PUT /api/v1/cases/{case_id}/atoms/{atom}` | Set one value: `{"value": ...}` | `cases:write` |
+| `DELETE /api/v1/cases/{case_id}/atoms/{atom}` | Clear one value | `cases:write` |
+| `GET /api/v1/cases/{case_id}/history` | Every change to the case's entered values, newest first | `cases:read` |
+| `GET /api/v1/atoms/{atom}/input` | The kind of value an atom takes, and whether it's calculated | `atoms:read` |
 
-A record looks like this:
+A case id is 1 to 100 letters, digits, `.`, `_`, `:` or `-`. A case looks like this:
 
 ```json
 {
-  "id": "8e280dd4-…",
-  "form": {"id": "…", "key": "person_details", "name": "Person details", "status": "active"},
-  "form_version": 1, "latest_form_version": 1,
-  "title": "Alan Turing",
-  "answers": {"first_name": "Alan", "last_name": "Turing", "has_middle_name": false, "annual_income": 61000},
-  "missing": [], "complete": true,
-  "status": "active", "revision": 1,
-  "created_at": "…", "created_by_name": "Rita Records", "updated_at": "…", "updated_by_name": "Rita Records"
+  "case_id": "CASE-0001",
+  "values": {"first_name": "Ada", "last_name": "Lovelace", "full_name": "Ada Lovelace"},
+  "atoms": [
+    {"atom": {"id": "…", "key": "first_name", "name": "First name", "status": "active", "revision": 1, "values": {…}},
+     "key": "first_name", "value": "Ada", "type": "text", "calculated": false, "revision": 1,
+     "updated_at": "…", "updated_by_name": "Casey Cases"},
+    …
+  ],
+  "errors": [],
+  "created_at": "…", "updated_at": "…"
 }
 ```
 
-Answers are keyed by the form's question keys (see `GET /api/v1/forms/{form_key}/versions/latest`).
-`GET` sends the revision as `ETag`; send it back as `If-Match` on `PATCH`, archive and restore.
-
 | Status | When |
 | --- | --- |
-| 422 `validation_failed` | A bad answer: wrong type, out of range, unknown question, a calculation that fails. Every problem is listed in `details`. |
-| 409 `stale_revision` | `If-Match` doesn't match the current revision |
-| 409 `record_archived` | Changing an archived record |
-| 409 `form_deprecated`, `form_not_published` | Creating a record for a deprecated form, or one with no published version |
-| 404 | Unknown form, unknown record, or a record that belongs to another form |
+| 422 `validation_failed` | A bad value (wrong type, out of range), an unknown atom, a calculated atom sent directly, a deprecated atom, or a calculation that fails. Every problem is listed in `details` and nothing is saved. |
+| 400 `bad_case_id`, `ambiguous_atom` | A case id with other characters, or an atom name more than one atom goes by (use its id) |
+| 404 | A case with no values, or an atom with no value in the case |
+
+Upgrading from the forms version: `alembic upgrade head` copies each record into a case (its case id is
+the record's id), then drops forms and records. Record managers become case managers.
 
 ## Settings
 

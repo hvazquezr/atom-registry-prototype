@@ -28,7 +28,7 @@ export default function AtomEdit() {
   const [values, setValues] = useState<Values>({})
   const [comment, setComment] = useState('')
   const [touched, setTouched] = useState<Set<string>>(new Set())
-  const settings = useQuery({ queryKey: ['form-input-settings'], queryFn: () => api<InputSettings>('/api/v1/form-input-settings') })
+  const settings = useQuery({ queryKey: ['input-settings'], queryFn: () => api<InputSettings>('/api/v1/input-settings') })
   const formulaKey = settings.data?.formula_field
 
   useEffect(() => {
