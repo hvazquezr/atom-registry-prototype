@@ -12,11 +12,13 @@ app = FastAPI(
     version="0.1.0",
     description=(
         "Registry of atoms: data elements defined by a configurable schema, linked by typed relations, "
-        "and changed only through reviewed change requests. Cases hold atom values saved under a case id; the atoms that share a case id make up a form. Authenticate with `Authorization: Bearer <token>`."
+        "and changed only through reviewed change requests. Case types are named collections of atoms; cases hold atom values saved under a case id, usually entered against a case type. Authenticate with `Authorization: Bearer <token>`."
     ),
     openapi_tags=[
-        {"name": "cases", "description": "Atom values saved under a case id. The atoms that share a case id make up "
-                                         "that case's form. GET /api/v1/cases/{case_id}/atoms returns them all."},
+        {"name": "cases", "description": "Atom values saved under a case id. POST /api/v1/cases starts a case of a case "
+                                         "type; GET /api/v1/cases/{case_id}/atoms returns every atom in a case."},
+        {"name": "case types", "description": "Named collections of atoms. A case of a type takes only the type's atoms, "
+                                              "and must have a value for each required one."},
     ],
 )
 

@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import Principal, require
 from app.db import get_db
-from app.schemas import CaseValue, CaseValues, InputSettings
+from app.schemas import CaseCreate, CaseTypeCreate, CaseTypeUpdate, CaseValue, CaseValues, InputSettings
+from app.services import case_types as type_service
 from app.services import cases as case_service
 from app.services import inputs as input_service
 
@@ -19,6 +20,7 @@ read = require("cases:read")
 write = require("cases:write")
 
 CaseId = Annotated[str, Path(description="The case id: 1 to 100 letters, digits, '.', '_', ':' or '-'.", examples=["CASE-0001"])]
+CaseTypeRef = Annotated[str, Path(description="The case type's key (patient_intake) or id.")]
 AtomRef = Annotated[str, Path(description="The atom's id, or its name in lowercase with underscores (first_name).")]
 
 
@@ -26,12 +28,29 @@ AtomRef = Annotated[str, Path(description="The atom's id, or its name in lowerca
 def list_cases(
     q: str | None = Query(None, description="Part of the case id"),
     atom_id: uuid.UUID | None = Query(None, description="Only cases with a value for this atom"),
+    case_type: str | None = Query(None, description="Only cases of this case type (key or id); none for cases without a type"),
     page: int = 1,
     page_size: int = Query(25, le=100),
     db: Session = Depends(get_db),
     _: Principal = Depends(read),
 ):
-    return case_service.list_cases(db, q, atom_id, page, page_size)
+    return case_service.list_cases(db, q, atom_id, page, page_size, case_type)
+
+
+@router.post(
+    "/cases",
+    status_code=201,
+    summary="Start a case of a case type",
+    description=(
+        "Send `{\"case_type\": \"<key or id>\", \"values\": {...}}`, and optionally a `case_id` (otherwise the next "
+        "PREFIX-0001 style id of the type). Values must be the type's atoms, with every required one; every problem "
+        "comes back together in one 422. 409 when the case id is taken. Returns the whole case."
+    ),
+)
+def create_case(body: CaseCreate, db: Session = Depends(get_db), p: Principal = Depends(write)):
+    out = case_service.create(db, p.user, body.case_type, body.values, body.case_id)
+    db.commit()
+    return out
 
 
 @router.get(
@@ -85,6 +104,51 @@ def clear_value(case_id: CaseId, atom: AtomRef, db: Session = Depends(get_db), p
 @router.get("/cases/{case_id}/history", summary="Every change to the case's entered values, newest first")
 def case_history(case_id: CaseId, db: Session = Depends(get_db), _: Principal = Depends(read)):
     return case_service.history(db, case_id)
+
+
+# --- Case types --------------------------------------------------------------------------
+
+
+@router.get("/case-types", summary="List case types", tags=["case types"])
+def list_case_types(
+    q: str | None = Query(None, description="Part of the name or key"),
+    status: str | None = Query(None, description="active or retired"),
+    db: Session = Depends(get_db),
+    _: Principal = Depends(read),
+):
+    return type_service.list_case_types(db, q, status)
+
+
+@router.post("/case-types", status_code=201, summary="Create a case type: a named collection of atoms", tags=["case types"])
+def create_case_type(body: CaseTypeCreate, db: Session = Depends(get_db), p: Principal = Depends(write)):
+    ct = type_service.create(db, p.user, body.model_dump(exclude_none=True, mode="json"))
+    db.commit()
+    return type_service.serialize(db, ct)
+
+
+@router.get("/case-types/{case_type}", summary="A case type with its atoms", tags=["case types"])
+def get_case_type(case_type: CaseTypeRef, db: Session = Depends(get_db), _: Principal = Depends(read)):
+    return type_service.serialize(db, type_service.get(db, case_type))
+
+
+@router.patch(
+    "/case-types/{case_type}",
+    summary="Change a case type",
+    description="Only the fields sent change; `atoms` replaces the whole list. Values already entered for atoms taken "
+                "out of the type stay in their cases.",
+    tags=["case types"],
+)
+def update_case_type(case_type: CaseTypeRef, body: CaseTypeUpdate, db: Session = Depends(get_db), p: Principal = Depends(write)):
+    ct = type_service.update(db, p.user, case_type, body.model_dump(exclude_none=True, mode="json"))
+    db.commit()
+    return type_service.serialize(db, ct)
+
+
+@router.delete("/case-types/{case_type}", status_code=204, summary="Delete a case type no case uses", tags=["case types"])
+def delete_case_type(case_type: CaseTypeRef, db: Session = Depends(get_db), _: Principal = Depends(write)):
+    type_service.delete(db, case_type)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get(

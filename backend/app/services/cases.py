@@ -9,6 +9,9 @@ no form to define first. Saving a value for a new case id starts the case.
   * An atom with a formula is calculated: its value is worked out from the other atoms in the
     case once every input has a value, and can't be entered directly.
   * Values save directly, with no review. Every change to an entered value writes a revision.
+  * A case can be entered against a case type (see case_types.py). Then it takes only the type's
+    atoms, and every required atom must have a value. Cases started by saving values under a new
+    case id have no type and take any atom.
 """
 
 from __future__ import annotations
@@ -21,8 +24,9 @@ from celpy import celtypes
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.errors import AppError, ValidationFailed, bad_request, field_error, not_found
-from app.models import Atom, AtomRelation, CaseValue, CaseValueRevision, User
+from app.errors import AppError, ValidationFailed, bad_request, conflict, field_error, not_found
+from app.models import Atom, AtomRelation, CaseRecord, CaseType, CaseValue, CaseValueRevision, User
+from app.services import case_types as type_service
 from app.services import change_requests as cr_service
 from app.services import expressions, formulas
 from app.services.inputs import clean_value, input_settings, input_spec
@@ -199,20 +203,34 @@ def serialize_value(row: CaseValue, info: AtomInfo, value, names: dict) -> dict:
     }
 
 
+def _type_of(db: Session, record: CaseRecord | None) -> CaseType | None:
+    return db.get(CaseType, record.case_type_id) if record and record.case_type_id else None
+
+
 def get_case(db: Session, case_id: str, now=None) -> dict:
     """Every atom with a value in the case. Calculated values are worked out again on read, so
-    formulas that use today() or now() stay current."""
+    formulas that use today() or now() stay current. A typed case also lists its type's required
+    atoms that have no value yet under `missing`."""
     check_case_id(case_id)
+    record = db.get(CaseRecord, case_id)
     rows = _rows(db, case_id)
-    if not rows:
+    if not rows and not record:
         raise not_found(f"Case {case_id!r}")
+    ct = _type_of(db, record)
     atoms = Atoms(db)
-    atoms.load([r.atom_id for r in rows])
-    # In the order they were added; values saved together are entered ones first, then by name.
-    rows.sort(key=lambda r: (r.created_at, r.calculated, atoms.get(r.atom_id).name.lower()))
+    atoms.load([r.atom_id for r in rows] + ([a.atom_id for a in ct.atoms] if ct else []))
+    if ct:
+        # In the case type's order; atoms since taken out of the type go last.
+        pos = {a.atom_id: a.position for a in ct.atoms}
+        rows.sort(key=lambda r: (pos.get(r.atom_id, len(pos)), r.created_at, atoms.get(r.atom_id).name.lower()))
+    else:
+        # In the order they were added; values saved together are entered ones first, then by name.
+        rows.sort(key=lambda r: (r.created_at, r.calculated, atoms.get(r.atom_id).name.lower()))
     entered = {r.atom_id: r.value for r in rows if not r.calculated}
     calc, calc_errors = calculate(db, atoms, entered, now or dt.datetime.now(dt.UTC))
-    names = cr_service.user_names(db, [r.updated_by for r in rows] + [r.created_by for r in rows])
+    names = cr_service.user_names(db, [r.updated_by for r in rows] + [r.created_by for r in rows]
+                                  + [record.created_by if record else None])
+    in_type = {a.atom_id for a in ct.atoms} if ct else None
     items = []
     for r in rows:
         info = atoms.get(r.atom_id)
@@ -222,16 +240,26 @@ def get_case(db: Session, case_id: str, now=None) -> dict:
             item = serialize_value(r, info, calc[r.atom_id], names)
         else:
             item = serialize_value(r, info, r.value, names)
+        if in_type is not None:
+            item["in_case_type"] = r.atom_id in in_type
         items.append(item)
+    have = {r.atom_id for r in rows}
+    missing = [{"atom_id": str(a.atom_id), "key": atoms.get(a.atom_id).key, "name": atoms.get(a.atom_id).name}
+               for a in (ct.atoms if ct else []) if a.required and a.atom_id not in have]
+    first = min(rows, key=lambda r: r.created_at) if rows else None
+    last = max(rows, key=lambda r: r.updated_at) if rows else None
+    created_at = record.created_at if record else first.created_at
     return {
         "case_id": case_id,
+        "case_type": type_service.summary(ct),
         "values": {i["key"]: i["value"] for i in items},
         "atoms": items,
+        "missing": missing,
         "errors": [{"atom_id": str(aid), "key": atoms.get(aid).key, "message": msg} for aid, msg in calc_errors.items()],
-        "created_at": min(r.created_at for r in rows).isoformat(),
-        "created_by_name": names.get(min(rows, key=lambda r: r.created_at).created_by),
-        "updated_at": max(r.updated_at for r in rows).isoformat(),
-        "updated_by_name": names.get(max(rows, key=lambda r: r.updated_at).updated_by),
+        "created_at": created_at.isoformat(),
+        "created_by_name": names.get(record.created_by if record and record.created_by else (first.created_by if first else None)),
+        "updated_at": (last.updated_at if last else created_at).isoformat(),
+        "updated_by_name": names.get(last.updated_by) if last else names.get(record.created_by if record else None),
     }
 
 
@@ -252,25 +280,37 @@ def get_value(db: Session, case_id: str, ref: str) -> dict:
 
 
 def list_cases(db: Session, q: str | None = None, atom_id: uuid.UUID | None = None,
-               page: int = 1, page_size: int = 25) -> dict:
-    """Cases newest first, with how many atoms each has."""
-    query = select(
+               page: int = 1, page_size: int = 25, case_type: str | None = None) -> dict:
+    """Cases newest first, with their case type and how many atoms each has. `case_type` is a case
+    type's key or id, or "none" for cases without a type."""
+    agg = select(
         CaseValue.case_id,
         func.count(CaseValue.id).label("atom_count"),
-        func.min(CaseValue.created_at).label("created_at"),
         func.max(CaseValue.updated_at).label("updated_at"),
-    ).group_by(CaseValue.case_id)
+        func.bool_or(CaseValue.atom_id == atom_id).label("has_atom") if atom_id else func.bool_or(True).label("has_atom"),
+    ).group_by(CaseValue.case_id).subquery()
+    updated = func.coalesce(agg.c.updated_at, CaseRecord.updated_at)
+    query = (select(CaseRecord.case_id, CaseRecord.case_type_id, CaseRecord.created_at,
+                    func.coalesce(agg.c.atom_count, 0).label("atom_count"), updated.label("updated_at"))
+             .outerjoin(agg, agg.c.case_id == CaseRecord.case_id))
     if q:
         escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        query = query.where(CaseValue.case_id.ilike(f"%{escaped}%"))
+        query = query.where(CaseRecord.case_id.ilike(f"%{escaped}%"))
     if atom_id:
-        query = query.having(func.bool_or(CaseValue.atom_id == atom_id))
+        query = query.where(agg.c.has_atom.is_(True))
+    if case_type:
+        if case_type == "none":
+            query = query.where(CaseRecord.case_type_id.is_(None))
+        else:
+            query = query.where(CaseRecord.case_type_id == type_service.get(db, case_type).id)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     page, page_size = max(page, 1), min(max(page_size, 1), 100)
-    rows = db.execute(query.order_by(func.max(CaseValue.updated_at).desc(), CaseValue.case_id)
+    rows = db.execute(query.order_by(updated.desc(), CaseRecord.case_id)
                       .offset((page - 1) * page_size).limit(page_size)).all()
+    types = {t.id: t for t in db.scalars(select(CaseType).where(CaseType.id.in_({r.case_type_id for r in rows} - {None})))}
     return {
-        "items": [{"case_id": r.case_id, "atom_count": r.atom_count, "created_at": r.created_at.isoformat(),
+        "items": [{"case_id": r.case_id, "case_type": type_service.summary(types.get(r.case_type_id)),
+                   "atom_count": r.atom_count, "created_at": r.created_at.isoformat(),
                    "updated_at": r.updated_at.isoformat()} for r in rows],
         "total": total, "page": page, "page_size": page_size,
     }
@@ -298,14 +338,18 @@ def history(db: Session, case_id: str) -> list[dict]:
 # --- Saving ------------------------------------------------------------------------------
 
 
-def save(db: Session, user: User, case_id: str, values: dict, now=None) -> dict:
+def save(db: Session, user: User, case_id: str, values: dict, now=None, case_type: CaseType | None = None) -> dict:
     """Set (or with null, clear) atom values in a case, then work out calculated values again.
 
-    Every problem is reported together and nothing is saved if there is one.
+    A new case id starts a case: of `case_type` when one is given (see create), otherwise without a
+    type. Every problem is reported together and nothing is saved if there is one.
     """
     check_case_id(case_id)
-    if not isinstance(values, dict) or not values:
+    if not isinstance(values, dict) or (not values and case_type is None):
         raise bad_request("no_values", "Send at least one value, keyed by atom id or atom name.")
+    record = db.get(CaseRecord, case_id, with_for_update=True)
+    ct = case_type or _type_of(db, record)
+    type_atoms = {a.atom_id: a for a in ct.atoms} if ct else None
     atoms = Atoms(db)
     errors: list[dict] = []
     changes: dict[uuid.UUID, object] = {}
@@ -317,6 +361,9 @@ def save(db: Session, user: User, case_id: str, values: dict, now=None) -> dict:
             continue
         if info.atom.id in changes:
             errors.append(field_error(str(ref), "duplicate", f"{info.name} is sent more than once."))
+            continue
+        if type_atoms is not None and info.atom.id not in type_atoms and not is_empty(value):
+            errors.append(field_error(str(ref), "not_in_case_type", f"{info.name} isn't one of the {ct.name} case type's atoms."))
             continue
         if info.formula:
             errors.append(field_error(str(ref), "read_only", f"{info.name} is calculated from its formula and can't be entered."))
@@ -344,9 +391,22 @@ def save(db: Session, user: User, case_id: str, values: dict, now=None) -> dict:
             entered.pop(aid, None)
         else:
             entered[aid] = v
-    if not entered and not rows:
+    if not entered and not rows and not ct:
         raise bad_request("no_values", "A new case needs at least one value.")
+    if ct:
+        atoms.load(type_atoms)
+        missing = [a for a in ct.atoms if a.required and a.atom_id not in entered
+                   and atoms.get(a.atom_id).atom.status == "active" and not atoms.get(a.atom_id).formula]
+        if missing:
+            raise ValidationFailed([
+                field_error(atoms.get(a.atom_id).key, "required", f"{atoms.get(a.atom_id).name} is required in a {ct.name} case.")
+                for a in missing
+            ])
     calc, calc_errors = calculate(db, atoms, entered, now or dt.datetime.now(dt.UTC))
+    if type_atoms is not None:
+        # A typed case keeps only the calculated atoms that are in its type.
+        calc_errors = {aid: msg for aid, msg in calc_errors.items() if aid in type_atoms}
+        calc = {aid: v for aid, v in calc.items() if aid in type_atoms}
     if calc_errors:
         raise ValidationFailed([
             field_error(atoms.get(aid).key, "calculation_failed", f"{atoms.get(aid).name} could not be calculated: {msg}")
@@ -385,10 +445,31 @@ def save(db: Session, user: User, case_id: str, values: dict, now=None) -> dict:
         put(aid, v, True)
     for aid in [aid for aid, r in rows.items() if r.calculated and aid not in calc]:
         db.delete(rows.pop(aid))
+    if record is None:
+        record = CaseRecord(case_id=case_id, case_type_id=ct.id if ct else None, created_by=user.id)
+        db.add(record)
+    else:
+        record.updated_at = func.now()
     db.flush()
-    if not rows:
-        return {"case_id": case_id, "values": {}, "atoms": [], "errors": [], "deleted": True}
+    if not rows and not ct:
+        # An untyped case is only its values: clearing the last one removes it.
+        db.delete(record)
+        db.flush()
+        return {"case_id": case_id, "case_type": None, "values": {}, "atoms": [], "missing": [], "errors": [], "deleted": True}
     return get_case(db, case_id, now)
+
+
+def create(db: Session, user: User, case_type_ref: str, values: dict, case_id: str | None = None, now=None) -> dict:
+    """Start a case of a case type: its values must be the type's atoms, with every required one."""
+    ct = type_service.get(db, case_type_ref)
+    type_service.check_usable(ct)
+    if case_id:
+        check_case_id(case_id)
+        if db.get(CaseRecord, case_id) or db.scalar(select(CaseValue.id).where(CaseValue.case_id == case_id).limit(1)):
+            raise conflict("case_exists", f"There is already a case {case_id!r}.")
+    else:
+        case_id = type_service.next_case_id(db, ct)
+    return save(db, user, case_id, values or {}, now, case_type=ct)
 
 
 def cases_for_atom(db: Session, atom_id: uuid.UUID) -> int:

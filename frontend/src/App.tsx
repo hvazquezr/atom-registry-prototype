@@ -6,8 +6,10 @@ import AtomDetail from './pages/AtomDetail'
 import AtomEdit from './pages/AtomEdit'
 import AtomList from './pages/AtomList'
 import ChangeRequestPage from './pages/ChangeRequestPage'
-import CaseEdit from './pages/CaseEdit'
+import CaseEdit, { NewCase } from './pages/CaseEdit'
 import CaseList from './pages/CaseList'
+import CaseTypeEdit from './pages/CaseTypeEdit'
+import CaseTypeList from './pages/CaseTypeList'
 import Login from './pages/Login'
 import MyRequests from './pages/MyRequests'
 import RelationTypes from './pages/RelationTypes'
@@ -41,7 +43,9 @@ export default function App() {
           <div className="nav-group">Registry</div>
           <NavLink to="/atoms" end>Atoms</NavLink>
           {can('atoms:write') && <NavLink to="/atoms/new">New atom</NavLink>}
-          {can('cases:read') && <NavLink to="/cases">Cases</NavLink>}
+          {can('cases:read') && <NavLink to="/cases" end>Cases</NavLink>}
+          {can('cases:write') && <NavLink to="/cases/new">New case</NavLink>}
+          {can('cases:read') && <NavLink to="/case-types">Case types</NavLink>}
           {can('atoms:write') && <NavLink to="/requests">My requests</NavLink>}
           {can('atoms:approve') && (
             <NavLink to="/review">
@@ -70,7 +74,10 @@ export default function App() {
           <Route path="/atoms/:id" element={<AtomDetail />} />
           <Route path="/atoms/:id/edit" element={<AtomEdit />} />
           <Route path="/cases" element={<CaseList />} />
+          <Route path="/cases/new" element={<NewCase />} />
           <Route path="/cases/:caseId" element={<CaseEdit />} />
+          <Route path="/case-types" element={<CaseTypeList />} />
+          <Route path="/case-types/:key" element={<CaseTypeEdit />} />
           <Route path="/requests" element={<MyRequests />} />
           <Route path="/requests/:id" element={<ChangeRequestPage />} />
           <Route path="/review" element={<ReviewQueue />} />

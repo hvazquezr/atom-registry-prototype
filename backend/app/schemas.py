@@ -184,3 +184,36 @@ class CaseValues(BaseModel):
 
 class CaseValue(BaseModel):
     value: Any = Field(..., description="The atom's value in this case; null clears it.")
+
+
+class CaseTypeAtomIn(BaseModel):
+    atom: str = Field(..., description="The atom's id, or its name in lowercase with underscores (first_name).")
+    required: bool = Field(False, description="Whether every case of this type must have a value for it. "
+                                              "Calculated atoms are never required.")
+
+
+class CaseTypeCreate(BaseModel):
+    name: str = Field(..., examples=["Patient intake"])
+    key: str | None = Field(None, description="Lowercase with underscores. Defaults to the name in that form.",
+                            examples=["patient_intake"])
+    description: str | None = None
+    id_prefix: str | None = Field(None, description="New cases of this type get ids PREFIX-0001, PREFIX-0002, ... "
+                                                    "Defaults to the key in capitals.", examples=["PATIENT-INTAKE"])
+    atoms: list[CaseTypeAtomIn] = Field(..., description="The type's atoms, in the order a case shows them.")
+
+
+class CaseTypeUpdate(BaseModel):
+    name: str | None = None
+    key: str | None = None
+    description: str | None = None
+    id_prefix: str | None = None
+    status: str | None = Field(None, description="active, or retired (no new cases).")
+    atoms: list[CaseTypeAtomIn] | None = Field(None, description="Replaces the whole list when sent.")
+
+
+class CaseCreate(BaseModel):
+    case_type: str = Field(..., description="The case type's key or id.", examples=["patient_intake"])
+    case_id: str | None = Field(None, description="Leave out to get the next id from the type's prefix (PREFIX-0001).")
+    values: dict[str, Any] = Field(default_factory=dict, description="Values keyed by atom id or atom key. "
+                                   "Only the type's atoms, and every required one.",
+                                   examples=[{"first_name": "Ada", "last_name": "Lovelace"}])

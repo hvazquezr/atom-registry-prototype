@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, qs, type CaseSummary, type Page } from '../api'
+import { api, qs, type CaseSummary, type CaseType, type Page } from '../api'
 import { useAuth } from '../auth'
 import ErrorBox from '../components/ErrorBox'
 import { formatDate } from '../hooks'
@@ -16,7 +16,8 @@ export default function CaseList() {
   const [q, setQ] = useState(params.get('q') ?? '')
   const [newId, setNewId] = useState('')
 
-  const query = { q: params.get('q'), page, page_size: PAGE_SIZE }
+  const query = { q: params.get('q'), case_type: params.get('case_type'), page, page_size: PAGE_SIZE }
+  const types = useQuery({ queryKey: ['case-types', '', true], queryFn: () => api<CaseType[]>('/api/v1/case-types') })
   const cases = useQuery({
     queryKey: ['cases', query],
     queryFn: () => api<Page<CaseSummary>>(`/api/v1/cases${qs(query)}`),
@@ -38,37 +39,49 @@ export default function CaseList() {
         <div>
           <h1>Cases</h1>
           <div className="muted small">
-            Atom values are saved with a case id. The atoms that share a case id make up that case's form.
+            A case holds atom values under a case id. Cases are entered against a <Link to="/case-types">case type</Link>,
+            a named collection of atoms.
           </div>
         </div>
+        {can('cases:write') && <Link to="/cases/new" className="button primary">New case</Link>}
       </div>
-      {can('cases:write') && (
-        <form className="toolbar" onSubmit={(e) => (e.preventDefault(), validId && navigate(`/cases/${encodeURIComponent(newId.trim())}`))}>
-          <input placeholder="Case id, e.g. CASE-0004" value={newId} onChange={(e) => setNewId(e.target.value)} />
-          <button className="primary" disabled={!validId}>Open or start case</button>
+      <div className="toolbar">
+        <form className="row grow" onSubmit={(e) => (e.preventDefault(), set('q', q))}>
+          <input type="search" className="grow" placeholder="Search case ids…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button>Search</button>
         </form>
-      )}
-      <form className="toolbar" onSubmit={(e) => (e.preventDefault(), set('q', q))}>
-        <input type="search" className="grow" placeholder="Search case ids…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button>Search</button>
-      </form>
+        <select value={params.get('case_type') ?? ''} onChange={(e) => set('case_type', e.target.value || null)}>
+          <option value="">All case types</option>
+          {types.data?.map((t) => <option key={t.id} value={t.key}>{t.name}</option>)}
+          <option value="none">No case type</option>
+        </select>
+        <form className="row" style={{ flexWrap: 'nowrap' }} onSubmit={(e) => (e.preventDefault(), validId && navigate(`/cases/${encodeURIComponent(newId.trim())}`))}>
+          <input style={{ width: 170 }} placeholder="Open by case id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+          <button disabled={!validId}>Open</button>
+        </form>
+      </div>
       <ErrorBox error={cases.error} />
       <div className="card flush">
         <table className="table">
           <thead>
-            <tr><th>Case id</th><th>Atoms</th><th>Started</th><th>Updated</th></tr>
+            <tr><th>Case id</th><th>Case type</th><th>Atoms</th><th>Started</th><th>Updated</th></tr>
           </thead>
           <tbody>
             {cases.data?.items.map((c) => (
               <tr key={c.case_id}>
                 <td><Link to={`/cases/${encodeURIComponent(c.case_id)}`} className="strong mono">{c.case_id}</Link></td>
+                <td>
+                  {c.case_type
+                    ? <Link to={`/case-types/${c.case_type.key}`}>{c.case_type.name}</Link>
+                    : <span className="muted small">None</span>}
+                </td>
                 <td>{c.atom_count}</td>
                 <td className="muted small nowrap">{formatDate(c.created_at)}</td>
                 <td className="muted small nowrap">{formatDate(c.updated_at)}</td>
               </tr>
             ))}
             {cases.data && cases.data.items.length === 0 && (
-              <tr><td colSpan={4} className="muted center">No cases found.</td></tr>
+              <tr><td colSpan={5} className="muted center">No cases found.</td></tr>
             )}
           </tbody>
         </table>

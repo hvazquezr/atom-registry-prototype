@@ -30,8 +30,8 @@ SCOPES = {
     "atoms:read": "Search and read atoms, relations and the schema",
     "atoms:write": "Submit change requests",
     "atoms:approve": "Approve or reject change requests",
-    "cases:read": "List cases and read the atom values in them, with their history",
-    "cases:write": "Save and clear atom values in cases",
+    "cases:read": "List cases and case types, and read the atom values in cases, with their history",
+    "cases:write": "Start cases, save and clear atom values in them, and manage case types",
     "schema:admin": "Edit field definitions and relation types, publish the schema",
     "users:admin": "Manage users and their tokens",
 }
