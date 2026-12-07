@@ -278,3 +278,48 @@ class CaseValueRevision(Base):
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class CaseType(TimestampMixin, Base):
+    """A named collection of atoms. A case of this type is entered against these atoms."""
+
+    __tablename__ = "case_type"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    # Lowercase with underscores; used in the API (/case-types/{key}) and for new case ids.
+    key: Mapped[str] = mapped_column(String(60), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Prefix of the case ids made for new cases of this type (PREFIX-0001).
+    id_prefix: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
+
+    atoms: Mapped[list["CaseTypeAtom"]] = relationship(
+        back_populates="case_type", cascade="all, delete-orphan", order_by="CaseTypeAtom.position"
+    )
+
+
+class CaseTypeAtom(Base):
+    """One atom in a case type, in order, and whether a case of the type must have a value for it."""
+
+    __tablename__ = "case_type_atom"
+
+    case_type_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("case_type.id", ondelete="CASCADE"), primary_key=True)
+    atom_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("atom.id", ondelete="CASCADE"), primary_key=True, index=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    case_type: Mapped[CaseType] = relationship(back_populates="atoms")
+
+
+class CaseRecord(TimestampMixin, Base):
+    """A case: its id and, when it was entered against one, its case type. Untyped cases (case_type_id
+    null) take any atom, as before case types existed."""
+
+    __tablename__ = "case_record"
+
+    case_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    case_type_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("case_type.id"), index=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))

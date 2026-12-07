@@ -254,12 +254,40 @@ export interface CaseAtom {
   created_at: string
   updated_at: string
   updated_by_name: string | null
+  /** Only on cases of a case type: false when the atom has since been taken out of the type. */
+  in_case_type?: boolean
+}
+
+export interface CaseTypeRef {
+  id: string
+  key: string
+  name: string
+  status: 'active' | 'retired'
+}
+
+export interface CaseTypeAtom extends AtomInput {
+  required: boolean
+  position: number
+}
+
+/** A named collection of atoms. A case of the type is entered against these atoms. */
+export interface CaseType extends CaseTypeRef {
+  description: string
+  id_prefix: string
+  atoms: CaseTypeAtom[]
+  case_count: number
+  created_at: string | null
+  created_by_name: string | null
+  updated_at: string | null
+  updated_by_name: string | null
 }
 
 export interface Case {
   case_id: string
+  case_type: CaseTypeRef | null
   values: Values
   atoms: CaseAtom[]
+  missing: { atom_id: string; key: string; name: string }[]
   errors: { atom_id: string; key: string; message: string }[]
   created_at: string
   created_by_name: string | null
@@ -270,6 +298,7 @@ export interface Case {
 
 export interface CaseSummary {
   case_id: string
+  case_type: CaseTypeRef | null
   atom_count: number
   created_at: string
   updated_at: string

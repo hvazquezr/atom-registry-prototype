@@ -1,7 +1,7 @@
 # Atom Registry (prototype)
 
-A registry of **atoms**: data elements whose values are saved under a **case id**. The atoms that share a
-case id make up that case's form. Admins define which fields an atom has (the *meta atom*), people
+A registry of **atoms**: data elements whose values are saved under a **case id**. A **case type** is a
+named collection of atoms, and cases are entered against a case type. Admins define which fields an atom has (the *meta atom*), people
 manage atoms through a reviewed workflow, and other systems use a token-protected API to search, read,
 create and update atoms and to save and read the values in a case.
 
@@ -17,6 +17,12 @@ create and update atoms and to save and read the values in a case.
   returns every atom in the case with its value. Each value is checked against the kind of value its
   atom takes (text, integer, number, date, yes/no or a choice, with rules), which comes from the atom's
   own fields. Values save directly without review, and every change is kept in the case's history.
+- **Case types and case records.** A case type is a named collection of atoms that users define on the
+  *Case types* page: pick atoms, order them and mark which are required. *New case* starts a case of a
+  type: choose the type, fill in its atoms and save; the case gets the next id from the type's prefix
+  (`PERSON-0001`) unless you give one. A case of a type takes only the type's atoms and must have a value
+  for each required one. Cases started without a type (by saving values under a new case id) still take
+  any atom. A case type in use can be retired (no new cases) but not deleted.
 - **Calculated atoms.** An atom with a **Formula** gets its value in a case from other atoms' values.
   Refer to other atoms with `@` and their name in lowercase with underscores, e.g. `@weight / (@height * @height)`;
   typing `@` in the formula box suggests atoms. When the atom is approved, each `@name` becomes a
@@ -77,6 +83,8 @@ Other systems ─/api/v1─┘
 | `atom_relation` | Edges: type, source, target, note, attributes |
 | `change_request` | Proposed values and relation changes, base revision, review outcome |
 | `atom_revision` | Snapshot of values and relations after each approved change |
+| `case_type`, `case_type_atom` | Case types and their atoms, in order, with whether each is required |
+| `case_record` | One row per case: its id and case type (null for untyped cases) |
 | `case_value`, `case_value_revision` | One value per (case id, atom), JSONB, with whether it's calculated; a row for every change to an entered value |
 | `app_setting` | Admin settings, such as which atom fields decide the type and rules of an atom's values |
 | `app_user`, `api_token` | Users with roles; hashed tokens with scopes |
@@ -116,7 +124,7 @@ or with `POST /internal/tokens`. A token can have fewer scopes than its user, ne
 | viewer | `atoms:read`, `cases:read` |
 | atom_editor (Atom editor) | `atoms:read`, `atoms:write` (submit change requests) |
 | reviewer | `atoms:read`, `atoms:approve` |
-| case_manager (Case manager) | `atoms:read`, `cases:read`, `cases:write` (save and clear values in cases) |
+| case_manager (Case manager) | `atoms:read`, `cases:read`, `cases:write` (start cases, save and clear values, manage case types) |
 | admin | all, including `schema:admin` and `users:admin` |
 
 An external identity provider (OIDC/JWT) can be added later in `app/auth.py` without changing routes.
@@ -162,7 +170,8 @@ Filter operators: `eq` (default), `ne`, `in` (comma-separated), `gt`, `gte`, `lt
 
 | Method and path | Does | Scope |
 | --- | --- | --- |
-| `GET /api/v1/cases` | List cases, most recently changed first: `q` (part of the case id), `atom_id`, `page`, `page_size` | `cases:read` |
+| `GET /api/v1/cases` | List cases, most recently changed first: `q` (part of the case id), `atom_id`, `case_type` (key or id, or `none`), `page`, `page_size` | `cases:read` |
+| `POST /api/v1/cases` | Start a case of a case type: `{"case_type": "person", "case_id": "optional", "values": {...}}` (201; 409 if the id is taken) | `cases:write` |
 | `GET /api/v1/cases/{case_id}/atoms` | Every atom in the case, with its value | `cases:read` |
 | `POST /api/v1/cases/{case_id}/atoms` | Save values: `{"values": {"<atom id or key>": value}}`; null clears one | `cases:write` |
 | `GET /api/v1/cases/{case_id}/atoms/{atom}` | One atom's value in the case | `cases:read` |
@@ -170,12 +179,20 @@ Filter operators: `eq` (default), `ne`, `in` (comma-separated), `gt`, `gte`, `lt
 | `DELETE /api/v1/cases/{case_id}/atoms/{atom}` | Clear one value | `cases:write` |
 | `GET /api/v1/cases/{case_id}/history` | Every change to the case's entered values, newest first | `cases:read` |
 | `GET /api/v1/atoms/{atom}/input` | The kind of value an atom takes, and whether it's calculated | `atoms:read` |
+| `GET /api/v1/case-types` | List case types with their atoms and how many cases use each: `q`, `status` | `cases:read` |
+| `POST /api/v1/case-types` | Create one: `{"name": "Person", "atoms": [{"atom": "first_name", "required": true}, ...]}`; `key`, `description` and `id_prefix` are optional | `cases:write` |
+| `GET /api/v1/case-types/{key or id}` | A case type with its atoms, in order | `cases:read` |
+| `PATCH /api/v1/case-types/{key or id}` | Change it; `atoms` replaces the list, `status` is `active` or `retired` | `cases:write` |
+| `DELETE /api/v1/case-types/{key or id}` | Delete one no case uses (409 otherwise) | `cases:write` |
 
-A case id is 1 to 100 letters, digits, `.`, `_`, `:` or `-`. A case looks like this:
+`case_type` is null for a case without a type. `missing` lists the type's required atoms that have no
+value (atoms made required after the case was saved). On a typed case each atom also has `in_case_type`,
+false for values kept after the atom was taken out of the type. A case id is 1 to 100 letters, digits, `.`, `_`, `:` or `-`. A case looks like this:
 
 ```json
 {
-  "case_id": "CASE-0001",
+  "case_id": "PERSON-0001",
+  "case_type": {"id": "…", "key": "person", "name": "Person", "status": "active"},
   "values": {"first_name": "Ada", "last_name": "Lovelace", "full_name": "Ada Lovelace"},
   "atoms": [
     {"atom": {"id": "…", "key": "first_name", "name": "First name", "status": "active", "revision": 1, "values": {…}},
@@ -183,6 +200,7 @@ A case id is 1 to 100 letters, digits, `.`, `_`, `:` or `-`. A case looks like t
      "updated_at": "…", "updated_by_name": "Casey Cases"},
     …
   ],
+  "missing": [],
   "errors": [],
   "created_at": "…", "updated_at": "…"
 }
@@ -190,12 +208,13 @@ A case id is 1 to 100 letters, digits, `.`, `_`, `:` or `-`. A case looks like t
 
 | Status | When |
 | --- | --- |
-| 422 `validation_failed` | A bad value (wrong type, out of range), an unknown atom, a calculated atom sent directly, a deprecated atom, or a calculation that fails. Every problem is listed in `details` and nothing is saved. |
+| 422 `validation_failed` | A bad value (wrong type, out of range), an unknown atom, a calculated atom sent directly, a deprecated atom, a calculation that fails, an atom that isn't in the case's type (`not_in_case_type`) or a required one left empty (`required`). Every problem is listed in `details` and nothing is saved. |
 | 400 `bad_case_id`, `ambiguous_atom` | A case id with other characters, or an atom name more than one atom goes by (use its id) |
 | 404 | A case with no values, or an atom with no value in the case |
 
 Upgrading from the forms version: `alembic upgrade head` copies each record into a case (its case id is
-the record's id), then drops forms and records. Record managers become case managers.
+the record's id), then drops forms and records. Record managers become case managers. The case types
+migration gives every existing case a case record with no type, so those cases work as before.
 
 ## Settings
 

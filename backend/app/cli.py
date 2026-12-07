@@ -17,6 +17,7 @@ from app.auth import hash_password
 from app.db import SessionLocal
 from app.models import FieldDefinition, RelationType, User
 from app.services import atoms as atom_service
+from app.services import case_types as type_service
 from app.services import cases as case_service
 from app.services import change_requests as cr_service
 from app.services import fields as field_service
@@ -105,6 +106,8 @@ DEMO_CASES = {
     "CASE-0003": {"first_name": "Grace"},
 }
 
+DEMO_CASE_TYPE_ATOMS = ("First name", "Last name", "Has middle name", "Middle name", "Full name", "Annual income")
+
 
 def _user(db: Session, username: str, display: str, roles: list[str], password: str) -> User:
     u = db.scalars(select(User).where(User.username == username)).first()
@@ -152,6 +155,12 @@ def seed(db: Session, demo: bool = False, password: str | None = None) -> dict:
         # a few cases: atom values saved under a case id (Full name is calculated)
         for case_id, values in DEMO_CASES.items():
             case_service.save(db, cases, case_id, values)
+        # a case type (a named collection of atoms) and a case entered against it
+        person = type_service.create(db, cases, {"name": "Person", "description": "Who someone is and what they earn.",
+                                                 "atoms": [{"atom": str(ids[n]), "required": n in ("First name", "Last name")}
+                                                           for n in DEMO_CASE_TYPE_ATOMS]})
+        case_service.create(db, cases, person.key, {"first_name": "Katherine", "last_name": "Johnson",
+                                                    "has_middle_name": False, "annual_income": 58000})
         # one pending request so the review queue isn't empty
         cr_service.submit(db, editor, "update", atom_id=ids["Annual income"],
                           values={"max_length": 12, "description": "Gross yearly income in USD, before tax."},
