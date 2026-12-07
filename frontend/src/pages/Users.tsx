@@ -11,7 +11,7 @@ interface User {
   is_service_account: boolean
   is_active: boolean
 }
-const ROLES = ['viewer', 'atom_editor', 'reviewer', 'record_manager', 'admin']
+const ROLES = ['viewer', 'atom_editor', 'reviewer', 'case_manager', 'admin']
 
 export default function Users() {
   const qc = useQueryClient()
@@ -33,7 +33,7 @@ export default function Users() {
   return (
     <div>
       <div className="page-head"><h1>Users</h1></div>
-      <p className="muted small">Viewers read atoms, forms and records. Atom editors propose atom changes and build forms. Reviewers approve other people's changes. Record managers create and edit records. Admins do everything, including fields, relation types and users.</p>
+      <p className="muted small">Viewers read atoms and cases. Atom editors propose atom changes. Reviewers approve other people's changes. Case managers save atom values in cases. Admins do everything, including fields, relation types and users.</p>
       <ErrorBox error={users.error ?? update.error} />
       <div className="card flush">
         <table className="table">

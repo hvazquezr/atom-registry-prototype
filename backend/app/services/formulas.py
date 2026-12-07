@@ -1,7 +1,7 @@
-"""Answer formulas: atoms whose answer on a form is calculated from other atoms' answers.
+"""Formulas: atoms whose value in a case is calculated from other atoms' values.
 
-An atom's formula lives in an ordinary atom field (`formula` by default; the form-input settings
-can name another one). It is a CEL expression in which `@name` stands for another atom's answer,
+An atom's formula lives in an ordinary atom field (`formula` by default; the input settings
+can name another one). It is a CEL expression in which `@name` stands for another atom's value,
 where `name` is the atom's name in lowercase with underscores ("Date of birth" -> @date_of_birth):
 
     today().getFullYear() - @date_of_birth.getFullYear()
@@ -12,8 +12,8 @@ link, which carries the name in its `ref` attribute. Those links are kept in ste
 here and can't be edited by hand. Because a formula is bound by link, renaming an input atom later
 doesn't break it. Links of this type can't form loops, so calculations always finish.
 
-On a form, an atom with a formula is read-only: its answer is calculated once every input atom is
-answered, and publishing is blocked until every input atom is on the form.
+In a case, an atom with a formula is read-only: its value is calculated once every input atom has
+a value in the same case (see cases.py).
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def ref_name(atom_name: str | None) -> str:
 
 
 def formula_field(db: Session) -> str | None:
-    from app.services.forms import input_settings
+    from app.services.inputs import input_settings
 
     return input_settings(db).get("formula_field")
 
@@ -246,7 +246,7 @@ def sync_links(db: Session, atom: Atom, user_id) -> bool:
     return changed
 
 
-# --- Evaluating on a form ---------------------------------------------------------------
+# --- Evaluating in a case ---------------------------------------------------------------
 
 
 def evaluate(source: str, inputs: dict, now=None):

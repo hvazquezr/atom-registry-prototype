@@ -29,19 +29,17 @@ from app.models import ApiToken, User
 SCOPES = {
     "atoms:read": "Search and read atoms, relations and the schema",
     "atoms:write": "Submit change requests",
-    "atoms:approve": "Approve or reject change requests (atoms and forms)",
-    "forms:read": "Search and read forms, their versions, and check answers",
-    "forms:write": "Create forms, edit drafts and submit them for review",
-    "records:read": "Search and read records (saved answers to forms) and their history",
-    "records:write": "Create, edit, archive and restore records",
+    "atoms:approve": "Approve or reject change requests",
+    "cases:read": "List cases and read the atom values in them, with their history",
+    "cases:write": "Save and clear atom values in cases",
     "schema:admin": "Edit field definitions and relation types, publish the schema",
     "users:admin": "Manage users and their tokens",
 }
 ROLE_SCOPES = {
-    "viewer": {"atoms:read", "forms:read", "records:read"},
-    "atom_editor": {"atoms:read", "atoms:write", "forms:read", "forms:write"},
-    "reviewer": {"atoms:read", "atoms:approve", "forms:read"},
-    "record_manager": {"atoms:read", "forms:read", "records:read", "records:write"},
+    "viewer": {"atoms:read", "cases:read"},
+    "atom_editor": {"atoms:read", "atoms:write"},
+    "reviewer": {"atoms:read", "atoms:approve"},
+    "case_manager": {"atoms:read", "cases:read", "cases:write"},
     "admin": set(SCOPES),
 }
 ROLES = tuple(ROLE_SCOPES)

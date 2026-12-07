@@ -1,15 +1,8 @@
-import datetime as dt
 
 import pytest
 
 from app.services import formulas
-from tests.test_forms import (
-    approve,
-    item,
-    make_form,
-    publish_form,
-    typed,  # noqa: F401  (fixture)
-)
+from tests.conftest import approve
 
 AGE = ("today().getFullYear() - @date_of_birth.getFullYear() - (today().getMonth() < @date_of_birth.getMonth() || "
        "(today().getMonth() == @date_of_birth.getMonth() && today().getDayOfMonth() < @date_of_birth.getDayOfMonth()) ? 1 : 0)")
@@ -78,55 +71,3 @@ def test_formula_problems_are_reported(editor, reviewer, make_atom):
     # Loops: Beta from Alpha, then Alpha from Beta.
     make_atom({"name": "Beta", "formula": "@alpha + 1"})
     assert "loop" in problems({"formula": "@beta + 1"}, a)
-
-
-def test_calculated_answers_on_a_form(typed, editor, reviewer, make_atom):  # noqa: F811
-    dob = make_atom({"name": "Date of birth", "data_type": "date"})
-    age = make_atom({"name": "Age", "data_type": "integer", "formula": AGE})
-    other = make_atom({"name": "Nickname"})
-
-    # Age needs Date of birth on the form.
-    form = make_form(editor, [item(age), item(other)])
-    assert ("missing_input", "error") in {(i["code"], i["severity"]) for i in form["issues"]}
-    assert not form["can_publish"]
-
-    r = editor.put(f"/api/v1/forms/{form['id']}/draft", json={"sections": [{"title": "Main", "items": [
-        item(dob), item(age, required=True), item(other)]}]})
-    assert r.status_code == 200, r.text
-    assert ("required_calculated", "error") in {(i["code"], i["severity"]) for i in r.json()["issues"]}
-
-    r = editor.put(f"/api/v1/forms/{form['id']}/draft", json={"sections": [{"title": "Main", "items": [
-        item(dob), item(age), item(other)]}]}).json()
-    assert r["issues"] == [], r["issues"]
-    calc = r["resolved_draft"]["sections"][0]["items"][1]["calculation"]
-    assert calc["inputs"] == [{"ref": "date_of_birth", "key": "date_of_birth", "atom_id": dob["id"], "atom_name": "Date of birth"}]
-    publish_form(editor, reviewer, form["id"])
-
-    def check(answers):
-        return editor.post("/api/v1/forms/intake/validate", json={"answers": answers}).json()
-
-    today = dt.date.today()
-    born = today.replace(year=today.year - 30)
-    r = check({"date_of_birth": born.isoformat(), "age": 99})
-    assert r["valid"], r
-    assert r["answers"]["age"] == 30 and r["ignored"] == ["age"]
-    assert {"key": "age", "visible": True, "required": False, "calculated": True, "value": 30} in r["fields"]
-
-    r = check({})
-    assert r["valid"] and "age" not in r["answers"]
-
-
-def test_calculations_chain_and_report_failures(editor, reviewer, make_atom):
-    w = make_atom({"name": "Weight"})
-    h = make_atom({"name": "Height"})
-    bmi = make_atom({"name": "BMI", "formula": "double(@weight) / (double(@height) * double(@height))"})
-    heavy = make_atom({"name": "Heavy", "formula": 'double(@bmi) > 25.0 ? "yes" : "no"'})
-    form = make_form(editor, [item(heavy), item(bmi), item(w), item(h)], key="body")
-    assert not [i for i in form["issues"] if i["severity"] == "error"], form["issues"]
-    publish_form(editor, reviewer, form["id"])
-
-    r = editor.post("/api/v1/forms/body/validate", json={"answers": {"weight": "90", "height": "2"}}).json()
-    assert r["answers"]["bmi"] == "22.5" and r["answers"]["heavy"] == "no", r
-
-    r = editor.post("/api/v1/forms/body/validate", json={"answers": {"weight": "heavy", "height": "2"}}).json()
-    assert not r["valid"] and r["errors"][0]["code"] == "calculation_failed"

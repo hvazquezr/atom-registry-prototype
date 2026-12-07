@@ -6,12 +6,10 @@ import AtomDetail from './pages/AtomDetail'
 import AtomEdit from './pages/AtomEdit'
 import AtomList from './pages/AtomList'
 import ChangeRequestPage from './pages/ChangeRequestPage'
-import FormBuilder from './pages/FormBuilder'
-import FormList from './pages/FormList'
+import CaseEdit from './pages/CaseEdit'
+import CaseList from './pages/CaseList'
 import Login from './pages/Login'
 import MyRequests from './pages/MyRequests'
-import RecordEdit from './pages/RecordEdit'
-import RecordList from './pages/RecordList'
 import RelationTypes from './pages/RelationTypes'
 import ReviewQueue from './pages/ReviewQueue'
 import SchemaAdmin from './pages/SchemaAdmin'
@@ -43,8 +41,7 @@ export default function App() {
           <div className="nav-group">Registry</div>
           <NavLink to="/atoms" end>Atoms</NavLink>
           {can('atoms:write') && <NavLink to="/atoms/new">New atom</NavLink>}
-          {can('forms:read') && <NavLink to="/forms">Forms</NavLink>}
-          {can('records:read') && <NavLink to="/records">Records</NavLink>}
+          {can('cases:read') && <NavLink to="/cases">Cases</NavLink>}
           {can('atoms:write') && <NavLink to="/requests">My requests</NavLink>}
           {can('atoms:approve') && (
             <NavLink to="/review">
@@ -67,16 +64,13 @@ export default function App() {
       </aside>
       <main className="content">
         <Routes>
-          <Route path="/" element={<Navigate to={can('records:write') && !can('atoms:write') ? '/records' : '/atoms'} replace />} />
+          <Route path="/" element={<Navigate to={can('cases:write') && !can('atoms:write') ? '/cases' : '/atoms'} replace />} />
           <Route path="/atoms" element={<AtomList />} />
           <Route path="/atoms/new" element={<AtomEdit />} />
           <Route path="/atoms/:id" element={<AtomDetail />} />
           <Route path="/atoms/:id/edit" element={<AtomEdit />} />
-          <Route path="/forms" element={<FormList />} />
-          <Route path="/forms/:id" element={<FormBuilder />} />
-          <Route path="/records" element={<RecordList />} />
-          <Route path="/records/new" element={<RecordEdit />} />
-          <Route path="/records/:id" element={<RecordEdit />} />
+          <Route path="/cases" element={<CaseList />} />
+          <Route path="/cases/:caseId" element={<CaseEdit />} />
           <Route path="/requests" element={<MyRequests />} />
           <Route path="/requests/:id" element={<ChangeRequestPage />} />
           <Route path="/review" element={<ReviewQueue />} />

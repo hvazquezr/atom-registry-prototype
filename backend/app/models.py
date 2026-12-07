@@ -200,9 +200,7 @@ class ChangeRequest(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     atom_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("atom.id", ondelete="CASCADE"), index=True)
-    # Set instead of atom_id for form requests (publish_form, deprecate_form, restore_form).
-    form_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("form.id", ondelete="CASCADE"), index=True)
-    # create|update|deprecate|restore for atoms; publish_form|deprecate_form|restore_form for forms
+    # create|update|deprecate|restore
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     proposed_values: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     # {"add": [{"type": key, "target_atom_id": id, "direction": "out"|"in", "note": "", "attributes": {}}],
@@ -223,87 +221,7 @@ class ChangeRequest(Base):
     review_comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
-# --- Forms ------------------------------------------------------------------------------
-#
-# A form groups atoms into ordered sections. The draft (form_section + form_item) is edited
-# freely; publishing goes through a change request and, once approved, freezes the whole
-# resolved definition (atom revisions, input rules, Required if conditions) into form_version.
-
-
-class Form(TimestampMixin, Base):
-    __tablename__ = "form"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    # Goes up by one on every draft save, so publish requests can tell when the draft moved on.
-    draft_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    latest_version: Mapped[int | None] = mapped_column(Integer)
-    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
-    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
-
-    sections: Mapped[list["FormSection"]] = relationship(
-        order_by="FormSection.position", cascade="all, delete-orphan", back_populates="form"
-    )
-
-
-class FormSection(Base):
-    __tablename__ = "form_section"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    form_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("form.id", ondelete="CASCADE"), index=True)
-    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-
-    form: Mapped[Form] = relationship(back_populates="sections")
-    items: Mapped[list["FormItem"]] = relationship(
-        order_by="FormItem.position", cascade="all, delete-orphan", back_populates="section"
-    )
-
-
-class FormItem(Base):
-    __tablename__ = "form_item"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    form_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("form.id", ondelete="CASCADE"), index=True)
-    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("form_section.id", ondelete="CASCADE"))
-    atom_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("atom.id"), index=True)
-    # The answer key clients use, unique within the form.
-    key: Mapped[str] = mapped_column(String(64), nullable=False)
-    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # Overrides. Empty label/help_text means "use the atom's name/description".
-    label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
-    help_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-
-    section: Mapped[FormSection] = relationship(back_populates="items")
-
-    __table_args__ = (
-        UniqueConstraint("form_id", "atom_id"),
-        UniqueConstraint("form_id", "key"),
-    )
-
-
-class FormVersion(Base):
-    __tablename__ = "form_version"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    form_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("form.id", ondelete="CASCADE"), index=True)
-    version: Mapped[int] = mapped_column(Integer, nullable=False)
-    # The resolved form: sections, items, pinned atom revisions and values, input rules, conditions.
-    definition: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    change_request_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("change_request.id"))
-    published_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
-    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
-    published_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
-
-    __table_args__ = (UniqueConstraint("form_id", "version"),)
+# --- Settings ---------------------------------------------------------------------------
 
 
 class AppSetting(Base):
@@ -318,50 +236,45 @@ class AppSetting(Base):
     )
 
 
-# --- Records ----------------------------------------------------------------------------
+# --- Cases ------------------------------------------------------------------------------
 #
-# A record is saved data: answers to one published form version, keyed by the form's question
-# keys. Forms are the record types, so there is no separate definition. Records save directly
-# (no review); every save writes a record_revision.
+# A case is a set of atom values saved under one case id. The atoms that share a case id make up
+# that case's "form": there is nothing to define up front. One row per (case, atom); values save
+# directly (no review), and every change to an entered value writes a case_value_revision.
 
 
-class Record(TimestampMixin, Base):
-    __tablename__ = "record"
+class CaseValue(TimestampMixin, Base):
+    __tablename__ = "case_value"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    form_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("form.id"))
-    form_version: Mapped[int] = mapped_column(Integer, nullable=False)
-    # Cleaned answers, calculated ones included. Answers to hidden questions are not kept.
-    answers: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    # Required questions still unanswered. A record with none is complete.
-    missing: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, default=list)
-    complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")  # active | archived
+    case_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    atom_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("atom.id", ondelete="CASCADE"), index=True)
+    # The cleaned value, stored as JSON (text, number, true/false, ISO date or a list of choices).
+    value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    # Worked out from the atom's formula and other values in the case; never entered directly.
+    calculated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The atom's revision when the value was last saved.
+    atom_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    search_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
 
     __table_args__ = (
-        Index("ix_record_answers", "answers", postgresql_using="gin", postgresql_ops={"answers": "jsonb_path_ops"}),
-        Index("ix_record_form_status", "form_id", "status"),
+        UniqueConstraint("case_id", "atom_id"),
+        Index("ix_case_value_updated", "updated_at"),
     )
 
 
-class RecordRevision(Base):
-    __tablename__ = "record_revision"
+class CaseValueRevision(Base):
+    __tablename__ = "case_value_revision"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    record_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("record.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    atom_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("atom.id", ondelete="CASCADE"))
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
-    form_version: Mapped[int] = mapped_column(Integer, nullable=False)
-    answers: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False)
-    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # None when the value was cleared.
+    value: Mapped[object | None] = mapped_column(JSONB)
     changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-
-    __table_args__ = (UniqueConstraint("record_id", "revision"),)
