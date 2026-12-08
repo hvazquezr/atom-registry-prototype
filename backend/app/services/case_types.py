@@ -107,7 +107,9 @@ def _set_atoms(db: Session, ct: CaseType, items: list[dict], errors: list[dict])
             errors.append(field_error(where, "duplicate", f"{info.name} is in the list more than once."))
             continue
         if info.atom.status != "active" and info.atom.id not in current:
-            errors.append(field_error(where, "atom_deprecated", f"{info.name} is deprecated; it can't be added."))
+            code, why = ("atom_not_published", "is a draft that isn't published yet") if info.atom.status in ("draft", "abandoned") \
+                else ("atom_deprecated", "is deprecated")
+            errors.append(field_error(where, code, f"{info.name} {why}; it can't be added."))
             continue
         chosen.append((info.atom.id, bool(item.get("required")) and not info.formula))
     if not chosen and not errors:

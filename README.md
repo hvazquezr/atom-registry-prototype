@@ -29,6 +29,15 @@ create and update atoms and to save and read the values in a case.
   *Calculated from* link (kept in step with the formula, never edited by hand), so renaming an input
   atom later doesn't break the formula. In a case the atom is read-only and fills in once every input
   has a value in the same case; loops are refused.
+- **Permanent keys, drafts and versions** *(this branch only; `main` stays the simple version)*. Every atom has a
+  permanent key, `entity.property` (`party.org_name`), set when it is proposed and never changed or reused. Proposing
+  an atom makes it at once as a **draft** under that key, so others can look it up (`GET /api/v1/atoms/party.org_name`)
+  and build against it while it waits; drafts take no case values and can't join case types. Approving the proposal
+  **publishes** it as version 1, and each approved change is the next version. A rejected or withdrawn draft is
+  abandoned and its key stays taken. Reads return the latest published version; ask for an older one with
+  `?version=N`, `party.org_name@N` or `/atoms/party.org_name/versions/N`. A change to the kind of value an atom takes
+  is refused: that changes its meaning, so it needs a new atom with a new key. Atoms that existed before get
+  `atom.<name>` keys. Cases and case types work exactly as on `main`.
 - **Reviews.** Every create, edit, relation change or deprecation of an atom is a change request. Anyone with the reviewer role can approve it, except the
   person who submitted it. Admins can approve their own requests too.
 - **History.** Every approved change writes a full revision (values and relations).

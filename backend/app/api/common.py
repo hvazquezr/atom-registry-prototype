@@ -15,10 +15,13 @@ def enrich_change_request(db: Session, cr: ChangeRequest, detail: bool = False) 
     atom = db.get(Atom, cr.atom_id) if cr.atom_id else None
     d["atom_name"] = (atom.values.get("name") if atom else None) or (cr.proposed_values or {}).get("name")
     d["atom_status"] = atom.status if atom else None
+    d["atom_key"] = atom.key if atom else None
     d["stale"] = bool(atom and cr.status == "pending" and cr.base_revision is not None and atom.revision != cr.base_revision)
     if detail:
-        d["current_values"] = atom.values if atom else None
-        d["current_revision"] = atom.revision if atom else None
+        # A proposal for a new atom has nothing published to compare with (the draft is the proposal).
+        published = atom if atom and cr.kind != "create" else None
+        d["current_values"] = published.values if published else None
+        d["current_revision"] = published.revision if published else None
         rels = cr.proposed_relations or {}
         target_ids = []
         for a in rels.get("add") or []:

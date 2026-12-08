@@ -137,13 +137,13 @@ export default function AtomDetail() {
         <div>
           <div className="muted small"><Link to="/atoms">Atoms</Link> /</div>
           <h1>
-            {atomName(a.values)} {a.status === 'deprecated' && <span className="pill gray">deprecated</span>}
+            {atomName(a.values)} {a.status !== 'active' && <span className={`pill ${a.status === 'draft' ? 'blue' : 'gray'}`}>{a.status}</span>}
           </h1>
           <div className="muted small">
-            Revision {a.revision} · schema v{a.schema_version} · updated {formatDate(a.updated_at)}
+            <code>{a.key}</code> · {a.version ? `version ${a.version}` : 'not published'} · schema v{a.schema_version} · updated {formatDate(a.updated_at)}
           </div>
         </div>
-        {can('atoms:write') && (
+        {can('atoms:write') && (a.status === 'active' || a.status === 'deprecated') && (
           <div className="actions">
             {a.status === 'active' && <button onClick={() => navigate(`/atoms/${a.id}/edit`)}>Edit</button>}
             {a.status === 'active' ? (
@@ -160,7 +160,19 @@ export default function AtomDetail() {
           Your change was submitted for review. <Link to={`/requests/${notice.id}`}>View request</Link>
         </div>
       )}
-      {pending > 0 && !notice && (
+      {a.status === 'draft' && (
+        <div className="notice subtle">
+          <span>
+            This atom is a draft. Others can look it up as <code>{a.key}</code> and build against it, but it takes no case
+            values until a reviewer approves its proposal and it is published as version 1.
+          </span>{' '}
+          <button className="link" onClick={() => setTab('requests')}>See the proposal</button>
+        </div>
+      )}
+      {a.status === 'abandoned' && (
+        <div className="notice subtle">This draft was rejected or withdrawn, so it was never published. Its key stays taken.</div>
+      )}
+      {pending > 0 && !notice && a.status !== 'draft' && (
         <div className="notice subtle">
           {pending} pending change {pending === 1 ? 'request' : 'requests'}.{' '}
           <button className="link" onClick={() => setTab('requests')}>See them</button>
@@ -267,11 +279,11 @@ export default function AtomDetail() {
           {history.data?.map((r) => (
             <div key={r.revision} className="card timeline-item">
               <div className="row spread">
-                <strong>Revision {r.revision}: {r.summary || 'Change'}</strong>
+                <strong>Version {r.revision}: {r.summary || 'Change'}</strong>
                 <span className="muted small">{r.changed_by_name} · {formatDate(r.changed_at)}</span>
               </div>
               <details>
-                <summary className="muted small">Values at this revision</summary>
+                <summary className="muted small">Values in this version (<code>{a.key}@{r.revision}</code>)</summary>
                 <dl className="values compact">
                   {fields.filter((f) => r.values[f.key] !== undefined).map((f) => (
                     <div key={f.key} className="value-row">

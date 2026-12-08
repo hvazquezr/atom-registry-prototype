@@ -116,14 +116,31 @@ def _check_relations(db: Session, atom_id: uuid.UUID | None, rels: dict) -> list
     return clean
 
 
+def check_compatible(db: Session, old: dict, new: dict) -> None:
+    """A published atom keeps its kind of value. Changing it changes the atom's meaning, which
+    needs a new atom with a new key, so callers built against the old key aren't broken."""
+    from app.services.inputs import input_settings, input_spec
+
+    settings = input_settings(db)
+    before, after = input_spec(old, settings), input_spec(new, settings)
+    if before["answer_type"] != after["answer_type"]:
+        field = settings.get("choices_field") if "choice" in (before["answer_type"] + after["answer_type"]) else None
+        raise ValidationFailed([field_error(
+            field or settings.get("type_field") or "values", "incompatible_change",
+            f"This would change the kind of value the atom takes from {before['answer_type']} to {after['answer_type']}. "
+            "That changes its meaning: propose a new atom with a new key and deprecate this one.")])
+
+
 def _validate(db: Session, kind: str, atom: Atom | None, values: dict, rels: dict) -> dict:
     schema = require_schema(db)
     if kind == "create":
-        formulas.check(db, None, validate_atom_values(schema.fields, values))
+        formulas.check(db, atom.id if atom else None, validate_atom_values(schema.fields, values))
     elif kind == "update":
         if not values and not rels["add"] and not rels["remove"]:
             raise bad_request("empty_change", "The change request doesn't change anything.")
-        formulas.check(db, atom.id, validate_atom_values(schema.fields, values, existing=atom.values))
+        merged = validate_atom_values(schema.fields, values, existing=atom.values)
+        check_compatible(db, atom.values, merged)
+        formulas.check(db, atom.id, merged)
     elif values or rels["add"] or rels["remove"]:
         raise bad_request("bad_change", f"A {kind} request can't change values or relations.")
     rels["add"] = _check_relations(db, atom.id if atom else None, rels)
@@ -131,7 +148,11 @@ def _validate(db: Session, kind: str, atom: Atom | None, values: dict, rels: dic
 
 
 def submit(db: Session, user: User, kind: str, atom_id: uuid.UUID | None = None, values: dict | None = None,
-           relations: dict | None = None, base_revision: int | None = None, comment: str = "") -> ChangeRequest:
+           relations: dict | None = None, base_revision: int | None = None, comment: str = "",
+           key: str | None = None) -> ChangeRequest:
+    """Open a change request. Proposing a new atom also makes it as a draft straight away, under its
+    permanent key, so others can look it up and build against the key before it is published.
+    Approving the request publishes it (version 1)."""
     if kind not in KINDS:
         raise bad_request("bad_kind", f"kind must be one of {', '.join(KINDS)}.")
     values = values or {}
@@ -139,10 +160,30 @@ def submit(db: Session, user: User, kind: str, atom_id: uuid.UUID | None = None,
     if kind == "create":
         if atom_id:
             raise bad_request("bad_change", "A create request can't name an existing atom.")
+        key_errors: list[dict] = []
+        key = atom_service.check_key(db, key or atom_service.default_key(db, values.get("name")), key_errors)
+        rels = _validate(db, kind, None, values, _normalize_relations(relations))
+        if key_errors:
+            raise ValidationFailed(key_errors)
+        schema = require_schema(db)
+        atom = Atom(key=key, schema_version=schema.version, values=validate_atom_values(schema.fields, values),
+                    status="draft", revision=0, created_by=user.id, updated_by=user.id)
+        db.add(atom)
+        db.flush()
+        atom_service.set_search_vector(db, atom, schema.fields)
+        cr = ChangeRequest(atom_id=atom.id, kind=kind, proposed_values=values, proposed_relations=rels,
+                           base_revision=None, comment=comment or "", submitted_by=user.id)
+        db.add(cr)
+        db.flush()
+        return cr
     else:
         if not atom_id:
             raise bad_request("bad_change", f"A {kind} request needs atom_id.")
         atom = atom_service.get_atom(db, atom_id)
+        if atom.status == "draft":
+            raise conflict("draft", f"{atom.key} is still a draft. Edit its pending proposal instead.")
+        if atom.status == "abandoned":
+            raise conflict("abandoned", f"{atom.key} was never published. Propose a new atom with a new key.")
         if kind == "deprecate" and atom.status == "deprecated":
             raise conflict("already_deprecated", "The atom is already deprecated.")
         if kind == "restore" and atom.status == "active":
@@ -174,7 +215,13 @@ def revise(db: Session, user: User, cr: ChangeRequest, values: dict | None, rela
     cr.proposed_values = new_values
     if comment is not None:
         cr.comment = comment
-    if atom:
+    if atom and cr.kind == "create":
+        # The draft follows its proposal.
+        schema = require_schema(db)
+        atom.values = validate_atom_values(schema.fields, new_values)
+        atom.schema_version = schema.version
+        atom_service.set_search_vector(db, atom, schema.fields)
+    elif atom:
         cr.base_revision = atom.revision
     db.flush()
     return cr
@@ -186,8 +233,17 @@ def withdraw(db: Session, user: User, cr: ChangeRequest) -> ChangeRequest:
     if cr.submitted_by != user.id and "admin" not in user.roles:
         raise AppError(403, "forbidden", "Only the submitter can withdraw a change request.")
     cr.status = "withdrawn"
+    _abandon_draft(db, cr)
     db.flush()
     return cr
+
+
+def _abandon_draft(db: Session, cr: ChangeRequest) -> None:
+    """A draft whose proposal is rejected or withdrawn is abandoned. Its key stays taken."""
+    if cr.kind == "create" and cr.atom_id:
+        atom = db.get(Atom, cr.atom_id)
+        if atom and atom.status == "draft":
+            atom.status = "abandoned"
 
 
 def may_review_own(user: User) -> bool:
@@ -205,6 +261,7 @@ def _check_reviewer(user: User, cr: ChangeRequest) -> None:
 def reject(db: Session, user: User, cr: ChangeRequest, comment: str = "") -> ChangeRequest:
     _check_reviewer(user, cr)
     cr.status = "rejected"
+    _abandon_draft(db, cr)
     cr.reviewed_by = user.id
     cr.reviewed_at = dt.datetime.now(dt.UTC)
     cr.review_comment = comment or ""
@@ -229,13 +286,16 @@ def approve(db: Session, user: User, cr: ChangeRequest, comment: str = "") -> tu
     summary = cr.kind
     if cr.kind == "create":
         values = validate_atom_values(schema.fields, cr.proposed_values)
-        atom = Atom(schema_version=schema.version, values=values, status="active", revision=1,
-                    created_by=cr.submitted_by, updated_by=cr.submitted_by)
-        db.add(atom)
+        if atom is None:  # proposed before drafts existed
+            atom = Atom(key=atom_service.default_key(db, values.get("name")), created_by=cr.submitted_by)
+            db.add(atom)
+        atom.schema_version, atom.values, atom.status, atom.revision = schema.version, values, "active", 1
         db.flush()
-        summary = "Created"
+        summary = "Published"
     elif cr.kind == "update":
-        atom.values = validate_atom_values(schema.fields, cr.proposed_values, existing=atom.values)
+        new_values = validate_atom_values(schema.fields, cr.proposed_values, existing=atom.values)
+        check_compatible(db, atom.values, new_values)
+        atom.values = new_values
         atom.schema_version = schema.version
         atom.revision += 1
         summary = "Updated " + ", ".join(sorted(cr.proposed_values)) if cr.proposed_values else "Updated relations"

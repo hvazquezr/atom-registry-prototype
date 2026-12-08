@@ -89,6 +89,9 @@ class RelationChanges(BaseModel):
 
 
 class AtomCreate(BaseModel):
+    key: str | None = Field(None, description="Permanent key, entity.property. It can never change or be reused. "
+                                              "Defaults to atom.<name in lowercase with underscores>.",
+                            examples=["party.org_name"])
     values: dict[str, Any]
     relations: list[RelationAdd] = Field(default_factory=list)
     comment: str = ""
@@ -114,6 +117,7 @@ class StatusChange(BaseModel):
 class ChangeRequestCreate(BaseModel):
     kind: Literal["create", "update", "deprecate", "restore"]
     atom_id: uuid.UUID | None = None
+    key: str | None = Field(None, description="For create: the new atom's permanent key (entity.property).")
     values: dict[str, Any] = Field(default_factory=dict)
     relations: RelationChanges = Field(default_factory=RelationChanges)
     base_revision: int | None = None

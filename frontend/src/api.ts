@@ -48,9 +48,14 @@ export type Values = Record<string, unknown>
 
 export interface Atom {
   id: string
+  /** Permanent key, entity.property. Never changes or gets reused. */
+  key: string
   schema_version: number
-  status: 'active' | 'deprecated'
+  /** draft: proposed, not yet published. abandoned: a draft that was rejected or withdrawn. */
+  status: 'draft' | 'active' | 'deprecated' | 'abandoned'
   revision: number
+  /** The published version; null for a draft. */
+  version: number | null
   values: Values
   created_at: string
   updated_at: string
@@ -105,6 +110,7 @@ export interface ChangeRequest {
   atom_id: string | null
   atom_name: string | null
   atom_status: string | null
+  atom_key: string | null
   kind: 'create' | 'update' | 'deprecate' | 'restore'
   proposed_values: Values
   proposed_relations: { add?: RelationAdd[]; remove?: string[] }

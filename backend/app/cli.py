@@ -92,6 +92,12 @@ DEMO_ATOMS = [
     {"name": "Annual income", "code": "FIN-001", "data_type": "decimal", "tags": ["finance", "pii"],
      "introduced_on": "2025-09-01", "description": "Gross yearly income in USD."},
 ]
+DEMO_KEYS = {"First name": "person.first_name", "Last name": "person.last_name", "Full name": "person.full_name",
+             "Has middle name": "person.has_middle_name", "Middle name": "person.middle_name",
+             "Annual income": "person.annual_income"}
+# Proposed but not yet published: shows how a draft can be looked up by its key while it waits.
+DEMO_DRAFT = ("party.org_name", {"name": "Organization name", "code": "PTY-001", "data_type": "string", "max_length": 200,
+                                 "introduced_on": "2026-12-01", "description": "Registered name of an organization."})
 DEMO_RELATIONS = [
     ("Full name", "dependency", "First name", "Built from the first name."),
     ("Full name", "dependency", "Last name", "Built from the last name."),
@@ -145,7 +151,7 @@ def seed(db: Session, demo: bool = False, password: str | None = None) -> dict:
     if demo and not atom_service.search(db, page_size=1)["total"]:
         ids = {}
         for values in DEMO_ATOMS:
-            cr = cr_service.submit(db, editor, "create", values=values, comment="Demo data")
+            cr = cr_service.submit(db, editor, "create", key=DEMO_KEYS[values["name"]], values=values, comment="Demo data")
             _, atom = cr_service.approve(db, reviewer, cr)
             ids[values["name"]] = atom.id
         for src, rtype, tgt, note, *attrs in DEMO_RELATIONS:
@@ -165,6 +171,7 @@ def seed(db: Session, demo: bool = False, password: str | None = None) -> dict:
         cr_service.submit(db, editor, "update", atom_id=ids["Annual income"],
                           values={"max_length": 12, "description": "Gross yearly income in USD, before tax."},
                           comment="Clarify that income is before tax.")
+        cr_service.submit(db, editor, "create", key=DEMO_DRAFT[0], values=DEMO_DRAFT[1], comment="Needed for organization filings.")
     db.commit()
     return {"admin": admin.username, "editor": editor.username, "reviewer": reviewer.username, "cases": cases.username}
 

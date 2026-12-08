@@ -100,11 +100,13 @@ export default function AtomList() {
         {can('atoms:write') && <Link className="button primary" to="/atoms/new">New atom</Link>}
       </div>
       <form className="toolbar" onSubmit={(e) => (e.preventDefault(), set('q', q))}>
-        <input type="search" className="grow" placeholder="Search names, descriptions, options…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" className="grow" placeholder="Search keys, names, descriptions, options…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button>Search</button>
         <select value={status} onChange={(e) => set('status', e.target.value)}>
-          <option value="active">Active</option>
+          <option value="active">Published</option>
+          <option value="draft">Drafts</option>
           <option value="deprecated">Deprecated</option>
+          <option value="abandoned">Abandoned drafts</option>
           <option value="all">All</option>
         </select>
         {fields.length > 0 && (
@@ -139,7 +141,8 @@ export default function AtomList() {
               <tr key={a.id}>
                 <td>
                   <Link to={`/atoms/${a.id}`} className="strong">{atomName(a.values)}</Link>
-                  {a.status === 'deprecated' && <span className="pill gray">deprecated</span>}
+                  {a.status !== 'active' && <span className={`pill ${a.status === 'draft' ? 'blue' : 'gray'}`}>{a.status}</span>}
+                  <div><code className="small">{a.key}</code>{a.version && <span className="muted small"> v{a.version}</span>}</div>
                   {typeof a.values.description === 'string' && <div className="muted small clamp">{a.values.description}</div>}
                 </td>
                 {columns.map((c) => (

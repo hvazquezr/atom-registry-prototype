@@ -372,7 +372,9 @@ def save(db: Session, user: User, case_id: str, values: dict, now=None, case_typ
             changes[info.atom.id] = None
             continue
         if info.atom.status != "active":
-            errors.append(field_error(str(ref), "atom_deprecated", f"{info.name} is deprecated; it can't take new values."))
+            code, why = ("atom_not_published", "is a draft that isn't published yet") if info.atom.status in ("draft", "abandoned") \
+                else ("atom_deprecated", "is deprecated")
+            errors.append(field_error(str(ref), code, f"{info.name} {why}; it can't take new values."))
             continue
         clean, msgs = clean_value(info.spec, value)
         if msgs:

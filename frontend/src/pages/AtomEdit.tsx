@@ -27,6 +27,7 @@ export default function AtomEdit() {
   const atom = useQuery({ queryKey: ['atom', id], queryFn: () => api<Atom>(`/api/v1/atoms/${id}`), enabled: !!id })
   const [values, setValues] = useState<Values>({})
   const [comment, setComment] = useState('')
+  const [key, setKey] = useState('')
   const [touched, setTouched] = useState<Set<string>>(new Set())
   const settings = useQuery({ queryKey: ['input-settings'], queryFn: () => api<InputSettings>('/api/v1/input-settings') })
   const formulaKey = settings.data?.formula_field
@@ -67,7 +68,7 @@ export default function AtomEdit() {
     mutationFn: () =>
       id
         ? api<ChangeRequest>(`/api/v1/atoms/${id}`, { method: 'PATCH', body: { values: payload, base_revision: atom.data?.revision, comment } })
-        : api<ChangeRequest>('/api/v1/atoms', { body: { values: payload, comment } }),
+        : api<ChangeRequest>('/api/v1/atoms', { body: { key: key.trim() || undefined, values: payload, comment } }),
     onSuccess: (cr) => {
       qc.invalidateQueries({ queryKey: ['review-queue'] })
       qc.invalidateQueries({ queryKey: ['atom', id] })
@@ -94,11 +95,23 @@ export default function AtomEdit() {
             <Link to="/atoms">Atoms</Link> / {id && <Link to={`/atoms/${id}`}>{atomName(atom.data?.values)}</Link>}
           </div>
           <h1>{id ? `Edit ${atomName(atom.data?.values)}` : 'New atom'}</h1>
-          <div className="muted small">Changes are reviewed before they go live.</div>
+          <div className="muted small">
+            {id
+              ? <>Changes are reviewed before they become the next version of <code>{atom.data?.key}</code>.</>
+              : 'The atom is saved as a draft right away, under its key. It is published when a reviewer approves it.'}
+          </div>
         </div>
       </div>
       <div className="two-col">
         <div className="card">
+          {!id && (
+            <div className="form-field">
+              <label>Key</label>
+              <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="entity.property, like party.org_name" />
+              <div className="muted small">Permanent: it can't be changed or reused later. Left empty, it becomes atom.&lt;name&gt;.</div>
+              {submitErrors.key && <div className="field-error">{submitErrors.key}</div>}
+            </div>
+          )}
           {inputs.map((f) => {
             const props = {
               field: f,

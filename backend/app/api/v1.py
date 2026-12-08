@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.common import enrich_change_request
@@ -19,6 +21,14 @@ from app.services import formulas
 from app.services import relations as rel_service
 from app.services.fields import get_schema, require_schema
 from app.services.validation import validate_atom_values
+
+AtomRef = Annotated[str, Path(description="The atom's permanent key (party.org_name) or id. Add @N for version N "
+                                          "(party.org_name@2) where a version can be read.")]
+
+
+def _atom(db: Session, ref: str):
+    key, _ = atom_service.split_ref(ref)
+    return atom_service.resolve(db, key)
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 read = require("atoms:read")
@@ -69,11 +79,13 @@ def relation_types(db: Session = Depends(get_db), _: Principal = Depends(read)):
 def search_atoms(
     request: Request,
     q: str | None = None,
-    status: str = Query("active", description="active, deprecated or all"),
+    status: str = Query("active", description="active (published), draft, deprecated, abandoned, a comma-separated "
+                                              "mix, or all"),
     sort: str = "-updated_at",
     page: int = 1,
     page_size: int = Query(25, le=100),
     ids: str | None = Query(None, description="Comma-separated atom ids"),
+    keys: str | None = Query(None, description="Comma-separated permanent keys"),
     db: Session = Depends(get_db),
     _: Principal = Depends(read),
 ):
@@ -90,26 +102,40 @@ def search_atoms(
             id_list = [uuid.UUID(i) for i in ids.split(",") if i]
         except ValueError as exc:
             raise bad_request("bad_ids", "ids must be comma-separated UUIDs.") from exc
-    return atom_service.search(db, q=q, status=status, filters=filters, sort=sort, page=page, page_size=page_size, ids=id_list)
+    return atom_service.search(db, q=q, status=status, filters=filters, sort=sort, page=page, page_size=page_size, ids=id_list,
+                              keys=[k for k in (keys or "").split(",") if k] or None)
 
 
-@router.get("/atoms/{atom_id}")
-def get_atom(atom_id: uuid.UUID, response: Response, db: Session = Depends(get_db), _: Principal = Depends(read)):
-    atom = atom_service.get_atom(db, atom_id)
+@router.get(
+    "/atoms/{ref}",
+    summary="An atom: the latest published version, or the version you ask for",
+    description=(
+        "By permanent key or id. Returns the latest published version by default; a draft comes back as the draft "
+        "(status draft, version null). Ask for an older version with `?version=N` or `party.org_name@N`. "
+        "The ETag is the version."
+    ),
+)
+def get_atom(ref: AtomRef, response: Response, version: int | None = Query(None, ge=1),
+             db: Session = Depends(get_db), _: Principal = Depends(read)):
+    atom = _atom(db, ref)
+    number = version or atom_service.split_ref(ref)[1]
+    if number is not None:
+        body = atom_service.serialize_version(atom, atom_service.version(db, atom, number))
+        response.headers["ETag"] = f'"{number}"'
+        return body
     body = atom_service.serialize(atom, atom_service.SchemaCache(db))
-    body["pending_change_requests"] = atom_service.pending_requests(db, atom_id)
+    body["pending_change_requests"] = atom_service.pending_requests(db, atom.id)
     response.headers["ETag"] = f'"{atom.revision}"'
     return body
 
 
-@router.get("/atoms/{atom_id}/revisions")
-def atom_revisions(atom_id: uuid.UUID, db: Session = Depends(get_db), _: Principal = Depends(read)):
-    revs = atom_service.revisions(db, atom_id)
+def _revisions(db: Session, atom) -> list[dict]:
+    revs = atom_service.revisions(db, atom.id)
     names = cr_service.user_names(db, [r.changed_by for r in revs])
     return [
         {
-            "revision": r.revision, "schema_version": r.schema_version, "values": r.values, "status": r.status,
-            "relations": r.relations, "summary": r.summary,
+            "revision": r.revision, "version": r.revision, "schema_version": r.schema_version, "values": r.values,
+            "status": r.status, "relations": r.relations, "summary": r.summary,
             "change_request_id": str(r.change_request_id) if r.change_request_id else None,
             "changed_by": str(r.changed_by) if r.changed_by else None, "changed_by_name": names.get(r.changed_by),
             "changed_at": r.changed_at.isoformat(),
@@ -118,30 +144,46 @@ def atom_revisions(atom_id: uuid.UUID, db: Session = Depends(get_db), _: Princip
     ]
 
 
-@router.get("/atoms/{atom_id}/relations")
+@router.get("/atoms/{ref}/revisions", summary="Every published version of an atom, newest first")
+def atom_revisions(ref: AtomRef, db: Session = Depends(get_db), _: Principal = Depends(read)):
+    return _revisions(db, _atom(db, ref))
+
+
+@router.get("/atoms/{ref}/versions", summary="Every published version of an atom, newest first (same as /revisions)")
+def atom_versions(ref: AtomRef, db: Session = Depends(get_db), _: Principal = Depends(read)):
+    return _revisions(db, _atom(db, ref))
+
+
+@router.get("/atoms/{ref}/versions/{number}", summary="One published version of an atom")
+def atom_version(ref: AtomRef, number: int, db: Session = Depends(get_db), _: Principal = Depends(read)):
+    atom = _atom(db, ref)
+    return atom_service.serialize_version(atom, atom_service.version(db, atom, number))
+
+
+@router.get("/atoms/{ref}/relations")
 def atom_relations(
-    atom_id: uuid.UUID,
+    ref: AtomRef,
     type: str | None = None,
     direction: str = Query("both", pattern="^(out|in|both)$"),
     db: Session = Depends(get_db),
     _: Principal = Depends(read),
 ):
-    atom_service.get_atom(db, atom_id)
+    atom_id = _atom(db, ref).id
     rels = rel_service.relations_for(db, atom_id, type, direction)
     names = rel_service.atom_names(db, [r.source_atom_id for r in rels] + [r.target_atom_id for r in rels])
     return [rel_service.relation_to_dict(r, perspective=atom_id, names=names) for r in rels]
 
 
-@router.get("/atoms/{atom_id}/graph", summary="Atoms reachable through relations, up to `depth` hops")
+@router.get("/atoms/{ref}/graph", summary="Atoms reachable through relations, up to `depth` hops")
 def atom_graph(
-    atom_id: uuid.UUID,
+    ref: AtomRef,
     types: str | None = Query(None, description="Comma-separated relation type keys"),
     depth: int = Query(2, ge=1, le=10),
     direction: str = Query("both", pattern="^(out|in|both)$"),
     db: Session = Depends(get_db),
     _: Principal = Depends(read),
 ):
-    atom_service.get_atom(db, atom_id)
+    atom_id = _atom(db, ref).id
     type_list = [t for t in (types or "").split(",") if t] or None
     return rel_service.graph(db, atom_id, type_list, depth, direction)
 
@@ -186,36 +228,44 @@ def preview_atom(body: AtomPreview, db: Session = Depends(get_db), _: Principal 
     return {"valid": not errors, "values": values if not errors else None, "errors": errors, "formula_inputs": inputs}
 
 
-@router.post("/atoms", status_code=202, summary="Propose a new atom (opens a change request)")
+@router.post(
+    "/atoms", status_code=202, summary="Propose a new atom: makes it as a draft and opens a change request",
+    description=(
+        "The atom exists at once as a draft under its permanent key (`party.org_name`), so it can be looked up and "
+        "built against while it waits. Approving the change request publishes it as version 1. A rejected or "
+        "withdrawn draft is abandoned, and its key is never reused. The response is the change request; its "
+        "`atom_key` and `atom_id` name the draft."
+    ),
+)
 def create_atom(body: AtomCreate, response: Response, db: Session = Depends(get_db), p: Principal = Depends(write)):
     cr = cr_service.submit(
-        db, p.user, "create", values=body.values,
+        db, p.user, "create", key=body.key, values=body.values,
         relations={"add": [r.model_dump(mode="json") for r in body.relations]}, comment=body.comment,
     )
     return _created(db, cr, response)
 
 
-@router.patch("/atoms/{atom_id}", status_code=202, summary="Propose changes to an atom (opens a change request)")
+@router.patch("/atoms/{ref}", status_code=202, summary="Propose changes to an atom (opens a change request)")
 def update_atom(
-    atom_id: uuid.UUID, body: AtomPatch, response: Response,
+    ref: AtomRef, body: AtomPatch, response: Response,
     if_match: str | None = Header(None), db: Session = Depends(get_db), p: Principal = Depends(write),
 ):
     cr = cr_service.submit(
-        db, p.user, "update", atom_id=atom_id, values=body.values, relations=body.relations.model_dump(mode="json"),
+        db, p.user, "update", atom_id=_atom(db, ref).id, values=body.values, relations=body.relations.model_dump(mode="json"),
         base_revision=_revision_from(if_match, body.base_revision), comment=body.comment,
     )
     return _created(db, cr, response)
 
 
-@router.post("/atoms/{atom_id}/deprecate", status_code=202, summary="Propose deprecating an atom")
-def deprecate_atom(atom_id: uuid.UUID, body: StatusChange, response: Response, db: Session = Depends(get_db), p: Principal = Depends(write)):
-    cr = cr_service.submit(db, p.user, "deprecate", atom_id=atom_id, base_revision=body.base_revision, comment=body.comment)
+@router.post("/atoms/{ref}/deprecate", status_code=202, summary="Propose deprecating an atom")
+def deprecate_atom(ref: AtomRef, body: StatusChange, response: Response, db: Session = Depends(get_db), p: Principal = Depends(write)):
+    cr = cr_service.submit(db, p.user, "deprecate", atom_id=_atom(db, ref).id, base_revision=body.base_revision, comment=body.comment)
     return _created(db, cr, response)
 
 
-@router.post("/atoms/{atom_id}/restore", status_code=202, summary="Propose restoring a deprecated atom")
-def restore_atom(atom_id: uuid.UUID, body: StatusChange, response: Response, db: Session = Depends(get_db), p: Principal = Depends(write)):
-    cr = cr_service.submit(db, p.user, "restore", atom_id=atom_id, base_revision=body.base_revision, comment=body.comment)
+@router.post("/atoms/{ref}/restore", status_code=202, summary="Propose restoring a deprecated atom")
+def restore_atom(ref: AtomRef, body: StatusChange, response: Response, db: Session = Depends(get_db), p: Principal = Depends(write)):
+    cr = cr_service.submit(db, p.user, "restore", atom_id=_atom(db, ref).id, base_revision=body.base_revision, comment=body.comment)
     return _created(db, cr, response)
 
 
@@ -225,7 +275,7 @@ def restore_atom(atom_id: uuid.UUID, body: StatusChange, response: Response, db:
 @router.post("/change-requests", status_code=202)
 def create_change_request(body: ChangeRequestCreate, response: Response, db: Session = Depends(get_db), p: Principal = Depends(write)):
     cr = cr_service.submit(
-        db, p.user, body.kind, atom_id=body.atom_id, values=body.values,
+        db, p.user, body.kind, atom_id=body.atom_id, key=body.key, values=body.values,
         relations=body.relations.model_dump(mode="json"), base_revision=body.base_revision, comment=body.comment,
     )
     return _created(db, cr, response)

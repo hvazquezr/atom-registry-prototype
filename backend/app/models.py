@@ -137,9 +137,15 @@ class Atom(TimestampMixin, Base):
     __tablename__ = "atom"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    # Permanent key, entity.property (party.org_name). Set when the atom is proposed and never
+    # changed or reused: a change in type or meaning gets a new atom with a new key.
+    key: Mapped[str] = mapped_column(String(130), unique=True, nullable=False)
     schema_version: Mapped[int] = mapped_column(ForeignKey("schema_version.version"))
     values: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # draft (proposed, not yet published) | active (published) | deprecated | abandoned (a draft
+    # that was rejected or withdrawn; its key stays taken).
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    # The published version. 0 while the atom is a draft; 1 once published; +1 per approved change.
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     search_vector: Mapped[str | None] = mapped_column(TSVECTOR)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
