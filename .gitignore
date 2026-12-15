@@ -9,3 +9,11 @@ venv/
 node_modules/
 dist/
 .DS_Store
+
+# Secrets and data exports
+.env.*
+!.env.example
+*password*.txt
+*.pem
+*.key
+*.dump

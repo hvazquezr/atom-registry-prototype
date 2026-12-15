@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -75,6 +75,10 @@ def verify_password(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(candidate.hex(), digest)
 
 
+# Checked when the username doesn't exist, so a wrong username takes as long as a wrong password.
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+
+
 # --- Tokens -----------------------------------------------------------------------------
 
 
@@ -101,11 +105,21 @@ def issue_token(db: Session, user: User, name: str, scopes: list[str] | None = N
 
 def login(db: Session, username: str, password: str) -> tuple[ApiToken, str, User]:
     user = db.scalars(select(User).where(User.username == username)).first()
-    if not user or not user.is_active or not verify_password(password, user.password_hash):
+    stored = user.password_hash if user and user.is_active and user.password_hash else None
+    matches = verify_password(password, stored or _DUMMY_HASH)
+    if not stored or not matches:
         raise AppError(401, "bad_credentials", "Wrong username or password.")
     expires = dt.datetime.now(dt.UTC) + dt.timedelta(hours=get_settings().session_token_hours)
     token, raw = issue_token(db, user, "Web session", kind="session", expires_at=expires)
     return token, raw, user
+
+
+def revoke_sessions(db: Session, user: User, keep: uuid.UUID | None = None) -> None:
+    """Sign the user out everywhere, except the session `keep`. API tokens are left alone."""
+    q = update(ApiToken).where(ApiToken.user_id == user.id, ApiToken.kind == "session", ApiToken.revoked_at.is_(None))
+    if keep:
+        q = q.where(ApiToken.id != keep)
+    db.execute(q.values(revoked_at=dt.datetime.now(dt.UTC)))
 
 
 class Principal:

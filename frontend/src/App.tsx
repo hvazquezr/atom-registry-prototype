@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
+import { Link, NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import { api, ROLE_LABELS, type ChangeRequest } from './api'
 import { useAuth } from './auth'
+import Account from './pages/Account'
 import AtomDetail from './pages/AtomDetail'
 import AtomEdit from './pages/AtomEdit'
 import AtomList from './pages/AtomList'
@@ -63,6 +64,7 @@ export default function App() {
         <div className="me">
           <div>{me.display_name}</div>
           <div className="muted small">{me.roles.map((r) => ROLE_LABELS[r] ?? r).join(', ')}</div>
+          <div><Link to="/account" className="link">Change password</Link></div>
           <button className="link" onClick={logout}>Sign out</button>
         </div>
       </aside>
@@ -84,6 +86,7 @@ export default function App() {
           <Route path="/schema" element={<SchemaAdmin />} />
           <Route path="/relation-types" element={<RelationTypes />} />
           <Route path="/tokens" element={<Tokens />} />
+          <Route path="/account" element={<Account />} />
           <Route path="/users" element={<Users />} />
           <Route path="*" element={<div className="muted">Page not found.</div>} />
         </Routes>

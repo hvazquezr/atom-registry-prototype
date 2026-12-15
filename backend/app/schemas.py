@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -135,6 +135,14 @@ class Login(BaseModel):
     password: str
 
 
+NewPassword = Annotated[str, Field(min_length=12, max_length=200)]
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: NewPassword
+
+
 class TokenCreate(BaseModel):
     name: str
     scopes: list[str] | None = Field(None, description="Defaults to everything your roles allow.")
@@ -145,14 +153,14 @@ class TokenCreate(BaseModel):
 class UserCreate(BaseModel):
     username: str
     display_name: str = ""
-    password: str | None = Field(None, description="Leave empty for service accounts that only use API tokens.")
+    password: NewPassword | None = Field(None, description="Leave empty for service accounts that only use API tokens.")
     roles: list[str] = Field(default_factory=lambda: ["viewer"])
     is_service_account: bool = False
 
 
 class UserUpdate(BaseModel):
     display_name: str | None = None
-    password: str | None = None
+    password: NewPassword | None = None
     roles: list[str] | None = None
     is_active: bool | None = None
 

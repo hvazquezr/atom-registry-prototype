@@ -5,10 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import login_limit
 from app.api.common import enrich_change_request
 from app.auth import (
     ROLE_SCOPES,
@@ -20,7 +21,9 @@ from app.auth import (
     issue_token,
     login,
     require,
+    revoke_sessions,
     role_scopes,
+    verify_password,
 )
 from app.db import SessionLocal, get_db
 from app.errors import AppError, ValidationFailed, bad_request, conflict, field_error, not_found
@@ -30,6 +33,7 @@ from app.schemas import (
     FieldCreate,
     FieldUpdate,
     Login,
+    PasswordChange,
     Publish,
     RelationTypeCreate,
     RelationTypeUpdate,
@@ -62,8 +66,11 @@ def _me(p_user: User, scopes: set[str]) -> dict:
 
 
 @router.post("/auth/login")
-def do_login(body: Login, db: Session = Depends(get_db)):
+def do_login(body: Login, request: Request, db: Session = Depends(get_db)):
+    address = request.client.host if request.client else "unknown"
+    login_limit.attempt(address, body.username)
     token, raw, user = login(db, body.username, body.password)
+    login_limit.succeeded(address, body.username)
     db.commit()
     return {"token": raw, "expires_at": token.expires_at.isoformat(), "user": _me(user, set(token.scopes) & role_scopes(user.roles))}
 
@@ -72,6 +79,21 @@ def do_login(body: Login, db: Session = Depends(get_db)):
 def do_logout(db: Session = Depends(get_db), p: Principal = Depends(current_principal)):
     token = db.get(ApiToken, p.token.id)
     token.revoked_at = dt.datetime.now(dt.UTC)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/auth/password", status_code=204, summary="Change your own password. Signs you out everywhere else.")
+def change_password(body: PasswordChange, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current_principal)):
+    if p.token.kind != "session":
+        raise AppError(403, "session_required", "Sign in to change your password; API tokens can't.")
+    address = request.client.host if request.client else "unknown"
+    login_limit.attempt(address, p.user.username)
+    if not verify_password(body.current_password, p.user.password_hash):
+        raise bad_request("wrong_password", "Your current password is wrong.")
+    login_limit.succeeded(address, p.user.username)
+    p.user.password_hash = hash_password(body.new_password)
+    revoke_sessions(db, p.user, keep=p.token.id)
     db.commit()
     return Response(status_code=204)
 
@@ -287,6 +309,7 @@ def update_user(user_id: uuid.UUID, body: UserUpdate, db: Session = Depends(get_
         u.display_name = body.display_name
     if body.password:
         u.password_hash = hash_password(body.password)
+        revoke_sessions(db, u, keep=p.token.id)
     if body.is_active is not None:
         if u.id == p.id and not body.is_active:
             raise conflict("self_lockout", "You can't disable yourself.")

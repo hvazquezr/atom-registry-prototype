@@ -60,6 +60,8 @@ cd ../frontend
 npm install && npm run dev        # http://localhost:5173
 ```
 
+To host it on a server with HTTPS, see [deploy/README.md](deploy/README.md). The setup above is for local use only.
+
 Tests use a separate database (`atoms_test` by default; override with `ATOM_DATABASE_URL`):
 
 ```bash
@@ -73,6 +75,8 @@ React app ──/internal──┐
                        ├── FastAPI ── services ── Postgres
 Other systems ─/api/v1─┘
 ```
+
+The tables are below, and [docs/erd.md](docs/erd.md) has the entity relationship diagram.
 
 | Table | Holds |
 | --- | --- |
@@ -114,6 +118,10 @@ values are worked out again on every read, so formulas that use `today()` stay c
 atoms keep their values but take no new ones.
 
 ## Auth
+
+People change their own password under *Change password*; admins can reset anyone's on the *Users* page.
+Passwords need at least 12 characters. Five failed sign-ins for a user from one address within 15 minutes
+block further tries from there until the oldest is 15 minutes old.
 
 Send `Authorization: Bearer <token>` on every request. The web app gets a session token from
 `POST /internal/auth/login`. Scripts and other systems use API tokens, created on the API tokens page
