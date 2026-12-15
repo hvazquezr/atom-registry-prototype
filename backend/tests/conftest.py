@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 import app.models  # noqa: E402,F401
+from app import login_limit  # noqa: E402
 from app.cli import seed  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -26,6 +27,7 @@ def _clean():
     tables = ", ".join(t.name for t in reversed(Base.metadata.sorted_tables))
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+    login_limit.reset()
     with SessionLocal() as db:
         seed(db, demo=False, password=PASSWORD)
     yield

@@ -1,0 +1,34 @@
+{
+	# Browsers send no server name when the address is a bare IP, so say which certificate to use.
+	default_sni {$SITE_ADDRESS}
+}
+
+{$SITE_ADDRESS} {
+	tls {
+		issuer acme {
+			# Let's Encrypt only issues certificates for IP addresses with this short-lived profile.
+			profile shortlived
+		}
+	}
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	@api path /api/* /internal/* /docs /docs/* /openapi.json /health
+	handle @api {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

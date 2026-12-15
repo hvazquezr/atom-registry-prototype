@@ -2,6 +2,7 @@
 
   python -m app.cli seed            built-in fields, relation types, users; publishes schema v1
   python -m app.cli seed --demo     also adds example fields and atoms
+  python -m app.cli set-password NAME        read a new password from stdin
   python -m app.cli refresh-time-dependent   run daily (cron) to refresh today()/now() fields
 """
 
@@ -9,11 +10,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
+import sys
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import hash_password
+from app.auth import hash_password, revoke_sessions
 from app.db import SessionLocal
 from app.models import FieldDefinition, RelationType, User
 from app.services import atoms as atom_service
@@ -119,7 +122,11 @@ def _user(db: Session, username: str, display: str, roles: list[str], password: 
 
 
 def seed(db: Session, demo: bool = False, password: str | None = None) -> dict:
-    password = password or os.environ.get("ATOM_SEED_PASSWORD", "changeme")
+    password = password or os.environ.get("ATOM_SEED_PASSWORD")
+    if not password:
+        password = secrets.token_urlsafe(16)
+        if not db.scalars(select(User).limit(1)).first():
+            print(f"ATOM_SEED_PASSWORD isn't set. Password for the first users: {password}")
     admin = _user(db, "admin", "Admin", ["admin"], password)
     editor = _user(db, "editor", "Edith Editor", ["atom_editor"], password)
     reviewer = _user(db, "reviewer", "Rey Reviewer", ["reviewer", "atom_editor"], password)
@@ -174,12 +181,25 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("seed")
     s.add_argument("--demo", action="store_true")
+    sp = sub.add_parser("set-password")
+    sp.add_argument("username")
     sub.add_parser("refresh-time-dependent")
     args = parser.parse_args()
     with SessionLocal() as db:
         if args.command == "seed":
             users = seed(db, demo=args.demo)
-            print(f"Seeded. Users: {', '.join(users.values())} (password from ATOM_SEED_PASSWORD, default 'changeme').")
+            print(f"Seeded. Users: {', '.join(users.values())}.")
+        elif args.command == "set-password":
+            user = db.scalars(select(User).where(User.username == args.username)).first()
+            if not user:
+                sys.exit(f"No user {args.username!r}.")
+            password = sys.stdin.readline().rstrip("\n")
+            if len(password) < 12:
+                sys.exit("Use at least 12 characters.")
+            user.password_hash = hash_password(password)
+            revoke_sessions(db, user)
+            db.commit()
+            print(f"Password changed for {user.username}.")
         else:
             n = atom_service.refresh_time_dependent(db)
             db.commit()
