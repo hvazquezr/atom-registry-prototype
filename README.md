@@ -76,6 +76,8 @@ React app ──/internal──┐
 Other systems ─/api/v1─┘
 ```
 
+The tables are below, and [docs/erd.md](docs/erd.md) has the entity relationship diagram.
+
 | Table | Holds |
 | --- | --- |
 | `field_definition` | Draft field definitions: type, rules (`config` JSONB), expression, dependencies |
